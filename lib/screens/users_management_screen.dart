@@ -26,7 +26,7 @@ class _UsersManagementScreenState extends State<UsersManagementScreen> {
 
   Future<void> _loadUsers() async {
     setState(() => _loading = true);
-    final list = await DatabaseHelper.instance.getUsers();
+    final list = await DatabaseHelper.instance.getUsersVisibleTo(_actor);
     if (mounted) {
       setState(() {
         _users = list;

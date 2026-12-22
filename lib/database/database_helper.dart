@@ -24,7 +24,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -57,9 +57,31 @@ class DatabaseHelper {
           if (oldVersion < 2) {
             await _migrateV1ToV2(db);
           }
+          if (oldVersion < 3) {
+            await _migrateV2ToV3(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _migrateV2ToV3(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(products)');
+    final colNames = cols.map((c) => c['name'] as String).toSet();
+    if (!colNames.contains('initial_stock_set')) {
+      await db.execute(
+        'ALTER TABLE products ADD COLUMN initial_stock_set INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!colNames.contains('initial_stock_qty')) {
+      await db.execute('ALTER TABLE products ADD COLUMN initial_stock_qty REAL');
+    }
+    if (!colNames.contains('initial_stock_at')) {
+      await db.execute('ALTER TABLE products ADD COLUMN initial_stock_at TEXT');
+    }
+    if (!colNames.contains('initial_stock_by')) {
+      await db.execute('ALTER TABLE products ADD COLUMN initial_stock_by TEXT');
+    }
   }
 
   Future<void> _createUsersAndSessionTables(Database db) async {
@@ -123,6 +145,10 @@ class DatabaseHelper {
         photo_path TEXT,
         min_stock REAL NOT NULL DEFAULT 0,
         current_stock REAL NOT NULL DEFAULT 0,
+        initial_stock_set INTEGER NOT NULL DEFAULT 0,
+        initial_stock_qty REAL,
+        initial_stock_at TEXT,
+        initial_stock_by TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
@@ -326,8 +352,112 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
-  // MOVIMIENTOS (KARDEX) + LÓGICA DE DEUDAS
+  // MOVIMIENTOS (KARDEX) + STOCK INICIAL ÚNICO + LÓGICA DE DEUDAS
   // ===========================================================================
+
+  /// Registra el STOCK INICIAL de un producto por ÚNICA VEZ indicando su peso o volumen total.
+  /// Permitido únicamente para Jefe de Almacén y Super Admin.
+  /// El sistema calcula automáticamente cuántos sacos/bidones completos y sobrantes quedan.
+  Future<MovementResult> setInitialStock({
+    required AppUser actor,
+    required int productId,
+    required double inputQuantity,
+    required String inputUnit,
+    required String date,
+    String? notes,
+  }) async {
+    if (!actor.role.canSetInitialStock) {
+      throw StateError(
+        'Su rol (${actor.role.label}) no tiene permiso para registrar el stock inicial.',
+      );
+    }
+    if (inputQuantity < 0) {
+      throw ArgumentError('El peso/volumen inicial no puede ser negativo.');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+
+    return db.transaction((txn) async {
+      final prodRows = await txn.query(
+        'products',
+        where: 'id = ?',
+        whereArgs: [productId],
+        limit: 1,
+      );
+      if (prodRows.isEmpty) {
+        throw StateError('Producto no encontrado.');
+      }
+      final product = Product.fromMap(prodRows.first);
+
+      if (product.initialStockSet) {
+        throw StateError(
+          'El stock inicial de "${product.name}" ya fue registrado anteriormente. Solo puede ingresarse una única vez.',
+        );
+      }
+
+      final baseQty = inputQuantity == 0
+          ? 0.0
+          : UnitConverter.toBaseUnit(
+              inputQuantity: inputQuantity,
+              inputUnit: inputUnit,
+              productBaseUnit: product.baseUnit,
+            );
+
+      final breakdown = Formatters.packagesBreakdown(
+        totalBaseQty: baseQty,
+        unitWeightInBase: product.unitWeightInBase,
+        presentation: product.presentation,
+        baseUnit: product.baseUnit,
+      );
+      final autoNote =
+          'Stock inicial por peso total (${Formatters.qtyWithUnit(baseQty, product.baseUnit)} = $breakdown)';
+      final finalNotes = (notes != null && notes.trim().isNotEmpty)
+          ? '${notes.trim()} | $autoNote'
+          : autoNote;
+
+      final actorLabel = '${actor.fullName} (${actor.role.label})';
+
+      final movId = await txn.insert('movements', {
+        'product_id': productId,
+        'date': date,
+        'voucher_number': 'STOCK-INI',
+        'partner_name': actor.fullName,
+        'movement_type': 'stock_inicial',
+        'entry_packages': null,
+        'entry_base_qty': baseQty,
+        'exit_input_qty': null,
+        'exit_input_unit': null,
+        'exit_base_qty': 0,
+        'requested_base_qty': null,
+        'balance_after': UnitConverter.roundQty(product.currentStock + baseQty),
+        'crop_name': 'Inventario Inicial',
+        'origin_destination': 'Almacén Central',
+        'notes': finalNotes,
+        'debt_id': null,
+        'created_by_user': actorLabel,
+        'created_at': now,
+      });
+
+      await txn.update(
+        'products',
+        {
+          'initial_stock_set': 1,
+          'initial_stock_qty': baseQty,
+          'initial_stock_at': now,
+          'initial_stock_by': actorLabel,
+          'updated_at': now,
+        },
+        where: 'id = ?',
+        whereArgs: [productId],
+      );
+
+      await _recalculateProductKardex(txn, productId, now);
+      final savedMov = await _getMovementByIdTxn(txn, movId);
+
+      return MovementResult(movement: savedMov);
+    });
+  }
 
   /// Registra un INGRESO en unidades de presentación (sacos, bolsas, cajas, bidones).
   /// Convierte automáticamente a la unidad base (kg o L) y actualiza el saldo.
@@ -657,7 +787,8 @@ class DatabaseHelper {
   }
 
   /// Elimina un movimiento y recalcula el saldo histórico del producto.
-  Future<void> deleteMovement(int movementId) async {
+  /// Un registro de `stock_inicial` solo puede ser eliminado por el Super Admin.
+  Future<void> deleteMovement(int movementId, {AppUser? actor}) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
     await db.transaction((txn) async {
@@ -669,6 +800,15 @@ class DatabaseHelper {
       );
       if (rows.isEmpty) return;
       final productId = rows.first['product_id'] as int;
+      final movType = rows.first['movement_type'] as String;
+
+      if (movType == 'stock_inicial' &&
+          actor != null &&
+          !actor.role.isSuperAdmin) {
+        throw StateError(
+          'El stock inicial solo puede registrarse una vez y no puede ser eliminado por este rol.',
+        );
+      }
 
       // Si el movimiento generó una deuda, la eliminamos también si aún no tuvo pagos parciales
       await txn.delete(
@@ -678,6 +818,22 @@ class DatabaseHelper {
       );
 
       await txn.delete('movements', where: 'id = ?', whereArgs: [movementId]);
+
+      if (movType == 'stock_inicial') {
+        await txn.update(
+          'products',
+          {
+            'initial_stock_set': 0,
+            'initial_stock_qty': null,
+            'initial_stock_at': null,
+            'initial_stock_by': null,
+            'updated_at': now,
+          },
+          where: 'id = ?',
+          whereArgs: [productId],
+        );
+      }
+
       await _recalculateProductKardex(txn, productId, now);
     });
   }
@@ -762,8 +918,12 @@ class DatabaseHelper {
       args.add(productId);
     }
     if (movementType != null && movementType.isNotEmpty) {
-      whereParts.add('m.movement_type = ?');
-      args.add(movementType);
+      if (movementType == 'ingreso') {
+        whereParts.add("m.movement_type IN ('ingreso', 'stock_inicial')");
+      } else {
+        whereParts.add('m.movement_type = ?');
+        args.add(movementType);
+      }
     }
     if (startDate != null && startDate.isNotEmpty) {
       whereParts.add('m.date >= ?');
@@ -1044,6 +1204,43 @@ class DatabaseHelper {
           WHEN 'super_admin' THEN 1
           WHEN 'jefe_almacen' THEN 2
           ELSE 3
+        END ASC,
+        full_name COLLATE NOCASE ASC
+      ''',
+    );
+    return rows.map(AppUser.fromMap).toList();
+  }
+
+  /// Lista usuarios visibles para [actor].
+  /// El Jefe de Almacén nunca puede ver usuarios con rol Super Admin.
+  Future<List<AppUser>> getUsersVisibleTo(AppUser actor) async {
+    final db = await database;
+    final rows = await db.query(
+      'users',
+      where: actor.role.canSeeSuperAdmins ? null : "role != 'super_admin'",
+      orderBy: '''
+        CASE role
+          WHEN 'super_admin' THEN 1
+          WHEN 'jefe_almacen' THEN 2
+          ELSE 3
+        END ASC,
+        full_name COLLATE NOCASE ASC
+      ''',
+    );
+    return rows.map(AppUser.fromMap).toList();
+  }
+
+  /// Lista de usuarios operativos para selección rápida en inicio de sesión
+  /// (oculta cuentas Super Admin para mantener privacidad ante Jefes y Ayudantes).
+  Future<List<AppUser>> getUsersForQuickLogin() async {
+    final db = await database;
+    final rows = await db.query(
+      'users',
+      where: "is_active = 1 AND role != 'super_admin'",
+      orderBy: '''
+        CASE role
+          WHEN 'jefe_almacen' THEN 1
+          ELSE 2
         END ASC,
         full_name COLLATE NOCASE ASC
       ''',

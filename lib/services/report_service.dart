@@ -90,9 +90,11 @@ class ReportService {
     ];
 
     final rows = movements.map((m) {
-      final entryStr = m.isEntry
-          ? '${Formatters.packages(m.entryPackages ?? 0, m.productPresentation)}\n(+${Formatters.qtyWithUnit(m.entryBaseQty, m.productBaseUnit)})'
-          : '-';
+      final entryStr = m.isInitialStock
+          ? 'Stock Inicial\n(+${Formatters.qtyWithUnit(m.entryBaseQty, m.productBaseUnit)})'
+          : (m.isEntry
+              ? '${Formatters.packages(m.entryPackages ?? 0, m.productPresentation)}\n(+${Formatters.qtyWithUnit(m.entryBaseQty, m.productBaseUnit)})'
+              : '-');
       final exitStr = m.isExit
           ? '${Formatters.qtyWithUnit(m.exitBaseQty, m.productBaseUnit)}${m.hadShortage ? '\n(Falt: ${Formatters.qtyWithUnit(m.shortageQty, m.productBaseUnit)})' : ''}'
           : '-';
@@ -224,7 +226,7 @@ class ReportService {
         _pdfSafe(prod.category),
         _pdfSafe(prod.presentationSummary),
         Formatters.qtyWithUnit(prod.currentStock, prod.baseUnit),
-        _pdfSafe(Formatters.packages(prod.equivalentPackages, prod.presentation)),
+        _pdfSafe(prod.stockBreakdownLabel),
         prod.hasDebt
             ? Formatters.qtyWithUnit(prod.activeDebtQty, prod.baseUnit)
             : '-',
@@ -521,10 +523,12 @@ class ReportService {
         TextCellValue(m.productName),
         TextCellValue(m.productCategory),
         TextCellValue(m.partnerName),
-        TextCellValue(m.isEntry ? 'Ingreso' : 'Salida'),
-        m.entryPackages != null
-            ? TextCellValue(Formatters.packages(m.entryPackages!, m.productPresentation))
-            : TextCellValue('-'),
+        TextCellValue(m.typeLabel),
+        m.isInitialStock
+            ? TextCellValue('Stock Inicial')
+            : (m.entryPackages != null
+                ? TextCellValue(Formatters.packages(m.entryPackages!, m.productPresentation))
+                : TextCellValue('-')),
         DoubleCellValue(m.entryBaseQty),
         DoubleCellValue(m.exitBaseQty),
         DoubleCellValue(m.shortageQty),
@@ -620,7 +624,7 @@ class ReportService {
         TextCellValue('${Formatters.number(prod.unitWeight)} ${prod.presentationUnit}'),
         TextCellValue(prod.baseUnit),
         DoubleCellValue(prod.currentStock),
-        DoubleCellValue(double.parse(prod.equivalentPackages.toStringAsFixed(2))),
+        TextCellValue(prod.stockBreakdownLabel),
         DoubleCellValue(prod.activeDebtQty),
         DoubleCellValue(prod.minStock),
         TextCellValue(estado),

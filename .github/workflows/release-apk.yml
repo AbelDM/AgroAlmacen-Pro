@@ -93,10 +93,11 @@ jobs:
             3. Ábrelo en tu teléfono Android y habilita *"Instalar apps de orígenes desconocidos"* si el sistema lo solicita.
 
             ### Novedades y características
-            - **Firma oficial de Release (v1 + v2 + v3) y compatibilidad Android:** corrección del error *"el paquete no es válido"* para instalación estable en teléfonos Android.
-            - **Nuevo icono creativo personalizado** (Adaptive Icon + icono redondo) y logo integrado en la pantalla de inicio de sesión.
-            - **3 roles de usuario y permisos:** Super Admin (acceso total), Jefe de Almacén (gestión de stock, reportes y creación de Ayudantes) y Ayudante de Almacén (registro de ingresos/salidas y generación de reportes). Accesos iniciales: `admin`, `jefe`, `ayudante` (PIN `1234`).
-            - **30 productos precargados** (27 fertilizantes + 3 agroquímicos), lógica de doble unidad, control de Deudas/Pendientes (Backorder), reportes en PDF y Excel (`.xlsx`) y copia de seguridad local en `.json`.
+            - **Stock inicial único por peso total (Jefe de Almacén):** el Jefe registra una única vez el stock inicial de cada producto en peso/volumen total y el sistema calcula automáticamente los sacos/bidones completos y sobrantes exactos (ej. `175 kg = 3 sacos + 25 kg`).
+            - **Operación separada por rol:** a partir del stock inicial, el **Ayudante de Almacén** registra ingresos y salidas diarios actualizando el saldo en tiempo real, y consulta/genera reportes PDF y Excel.
+            - **Privacidad de Super Admin:** el Jefe de Almacén no puede ver cuentas de Super Admin en el sistema ni en accesos rápidos.
+            - **Actualización directa sin pérdida de datos:** verificador de actualizaciones integrado desde GitHub Releases con descarga y actualización en sitio sobre el mismo Keystore oficial (v1 + v2 + v3) y migración automática de SQLite sin reiniciar datos.
+            - **Icono creativo personalizado**, 30 productos precargados, control de Deudas/Pendientes (Backorder), reportes en PDF/Excel y copia de seguridad local en `.json`.
           files: |
             release-assets/*.apk
             release-assets/*.sha256.txt

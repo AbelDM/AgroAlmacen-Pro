@@ -244,12 +244,22 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     ),
                   ),
                   Text(
-                    '≈ ${Formatters.packages(p.equivalentPackages, p.presentation)}',
+                    p.stockBreakdownLabel,
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (!p.initialStockSet && canManageProducts)
+                    const Text(
+                      'Sin stock inicial',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: AppColors.warning,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                 ],
               ),
               if (canManageProducts)

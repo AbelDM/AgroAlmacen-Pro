@@ -768,7 +768,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       color: p.currentStock > 0 ? AppColors.primary : AppColors.textSecondary,
                     ),
                   )),
-                  DataCell(Text(Formatters.packages(p.equivalentPackages, p.presentation))),
+                  DataCell(Text(p.stockBreakdownLabel)),
                   DataCell(Text(
                     p.hasDebt
                         ? Formatters.qtyWithUnit(p.activeDebtQty, p.baseUnit)

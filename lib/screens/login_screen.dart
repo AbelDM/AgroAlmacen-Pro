@@ -36,7 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _loadActiveUsers() async {
-    final users = await DatabaseHelper.instance.getUsers(onlyActive: true);
+    final users = await DatabaseHelper.instance.getUsersForQuickLogin();
     if (mounted) {
       setState(() => _activeUsers = users);
     }
@@ -296,12 +296,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Guía rápida de cuentas iniciales
+                  // Guía rápida de cuentas operativas iniciales
                   Card(
                     child: ExpansionTile(
                       leading: const Icon(Icons.key_outlined, color: AppColors.primary),
                       title: const Text(
-                        'Accesos iniciales por defecto',
+                        'Accesos operativos iniciales',
                         style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                       ),
                       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -309,10 +309,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         Align(
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            '• Super Admin: usuario "admin" | PIN: 1234\n'
                             '• Jefe de Almacén: usuario "jefe" | PIN: 1234\n'
                             '• Ayudante de Almacén: usuario "ayudante" | PIN: 1234\n\n'
-                            'Recomendación: cambie el PIN desde su perfil al ingresar.',
+                            'Recomendación: cambie su PIN desde su perfil al ingresar.',
                             style: TextStyle(
                               fontSize: 12.5,
                               color: AppColors.textSecondary,

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../database/database_helper.dart';
 import '../models/app_user.dart';
 import '../services/auth_service.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'catalog_screen.dart';
 import 'dashboard_screen.dart';
@@ -275,6 +276,36 @@ class _HomeShellState extends State<HomeShell> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _showChangePinDialog();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.system_update_rounded, color: AppColors.primary),
+                title: const Text('Buscar actualizaciones'),
+                subtitle: const Text(
+                  'Actualiza la app sin perder tus datos',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.showSnackBar(
+                    const SnackBar(content: Text('Buscando actualizaciones...')),
+                  );
+                  final info = await UpdateService.checkForUpdate();
+                  if (!mounted) return;
+                  if (info != null) {
+                    await UpdateService.showUpdateDialog(context, info);
+                  } else {
+                    final v = await UpdateService.getInstalledVersion();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: AppColors.primary,
+                        content: Text('Ya tienes la última versión instalada (v$v).'),
+                      ),
+                    );
+                  }
                 },
               ),
               const Divider(),

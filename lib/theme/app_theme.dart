@@ -180,6 +180,29 @@ class Formatters {
     return '$formatted $plural';
   }
 
+  /// Calcula y formatea los envases completos + sobrante exacto en unidad base.
+  /// Ej: 175 kg en sacos de 50 kg -> "3 sacos + 25 kg"
+  /// Ej: 150 kg en sacos de 50 kg -> "3 sacos exactos"
+  /// Ej: 12.5 kg en sacos de 50 kg -> "0 sacos + 12.5 kg"
+  static String packagesBreakdown({
+    required double totalBaseQty,
+    required double unitWeightInBase,
+    required String presentation,
+    required String baseUnit,
+  }) {
+    if (unitWeightInBase <= 0 || totalBaseQty <= 1e-6) {
+      return '0 ${_pluralizePresentation(presentation, 0)}';
+    }
+    final int full = (totalBaseQty + 1e-7) ~/ unitWeightInBase;
+    final double rawRem = totalBaseQty - (full * unitWeightInBase);
+    final double rem = rawRem < 1e-4 ? 0.0 : ((rawRem * 10000).roundToDouble() / 10000.0);
+    final pkgText = '$full ${_pluralizePresentation(presentation, full.toDouble())}';
+    if (rem <= 1e-6) {
+      return '$pkgText exacto${full == 1 ? '' : 's'}';
+    }
+    return '$pkgText + ${qtyWithUnit(rem, baseUnit)}';
+  }
+
   static String _pluralizePresentation(String presentation, double count) {
     final isOne = (count - 1.0).abs() < 1e-6;
     final lower = presentation.toLowerCase();

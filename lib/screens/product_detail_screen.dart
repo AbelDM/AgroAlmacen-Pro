@@ -7,6 +7,7 @@ import '../models/product.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
+import 'initial_stock_screen.dart';
 import 'movement_form_screen.dart';
 import 'product_form_screen.dart';
 
@@ -187,13 +188,24 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                         ),
                                       ),
                                       Text(
-                                        '≈ ${Formatters.packages(prod.equivalentPackages, prod.presentation)}',
+                                        prod.stockBreakdownLabel,
                                         style: const TextStyle(
-                                          fontSize: 13.5,
-                                          color: AppColors.textSecondary,
-                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14,
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       ),
+                                      if (prod.initialStockSet)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 3),
+                                          child: Text(
+                                            'Stock inicial registrado: ${Formatters.qtyWithUnit(prod.initialStockQty ?? 0, prod.baseUnit)}',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -238,29 +250,89 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                   ),
                               ],
                             ),
-                            const SizedBox(height: 16),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: ElevatedButton.icon(
-                                    onPressed: () => _openMovement('ingreso'),
-                                    icon: const Icon(Icons.add_rounded),
-                                    label: const Text('Ingreso'),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFFB71C1C),
+                            if (AuthService.instance.currentUser?.role
+                                    .canSetInitialStock ??
+                                false) ...[
+                              const SizedBox(height: 14),
+                              if (!prod.initialStockSet)
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    onPressed: () async {
+                                      final updated = await Navigator.push<bool>(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => const InitialStockScreen(),
+                                        ),
+                                      );
+                                      if (updated == true) {
+                                        _changed = true;
+                                        await _load();
+                                      }
+                                    },
+                                    icon: const Icon(Icons.scale_rounded),
+                                    label: const Text(
+                                      'Cargar Stock Inicial (por peso total - única vez)',
                                     ),
-                                    onPressed: () => _openMovement('salida'),
-                                    icon: const Icon(Icons.remove_rounded),
-                                    label: const Text('Salida'),
+                                  ),
+                                )
+                              else
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primaryContainer,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Row(
+                                    children: [
+                                      Icon(Icons.verified_rounded,
+                                          size: 18, color: AppColors.primary),
+                                      SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Stock inicial registrado (registro único completado).',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.primary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
+                            ],
+                            if (AuthService.instance.currentUser?.role
+                                    .canRegisterMovements ??
+                                false) ...[
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: () => _openMovement('ingreso'),
+                                      icon: const Icon(Icons.add_rounded),
+                                      label: const Text('Ingreso'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFFB71C1C),
+                                      ),
+                                      onPressed: () => _openMovement('salida'),
+                                      icon: const Icon(Icons.remove_rounded),
+                                      label: const Text('Salida'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -299,7 +371,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   Widget _buildMovementTile(KardexMovement m) {
     final isEntry = m.isEntry;
-    final accent = isEntry ? AppColors.primary : AppColors.danger;
+    final accent = m.isInitialStock
+        ? AppColors.info
+        : (isEntry ? AppColors.primary : AppColors.danger);
 
     return Card(
       child: Padding(
@@ -312,13 +386,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: isEntry
-                        ? AppColors.primaryContainer
-                        : AppColors.dangerContainer,
+                    color: m.isInitialStock
+                        ? AppColors.infoContainer
+                        : (isEntry
+                            ? AppColors.primaryContainer
+                            : AppColors.dangerContainer),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    isEntry ? 'INGRESO' : 'SALIDA',
+                    m.typeLabel.toUpperCase(),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,

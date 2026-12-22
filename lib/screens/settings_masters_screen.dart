@@ -4,6 +4,7 @@ import '../database/database_helper.dart';
 import '../models/master_models.dart';
 import '../services/auth_service.dart';
 import '../services/backup_service.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 
 class SettingsMastersScreen extends StatefulWidget {
@@ -528,15 +529,39 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text(
+              children: [
+                const Text(
                   'Acerca de AgroAlmacén Pro',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                 ),
-                SizedBox(height: 6),
-                Text(
-                  'Versión 1.1.1 • Offline-First SQLite\nGestión de Kardex agrícola con control de roles (Super Admin, Jefe y Ayudante de Almacén), doble unidad, deudas por stock insuficiente y reportes PDF / Excel.',
+                const SizedBox(height: 6),
+                const Text(
+                  'Versión 1.2.0 • Offline-First SQLite\nGestión de Kardex agrícola con stock inicial único por peso total, cálculo de sacos y sobrantes, control de 3 roles, deudas, reportes PDF / Excel y actualización directa sin pérdida de datos.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final info = await UpdateService.checkForUpdate();
+                      if (!mounted) return;
+                      if (info != null) {
+                        await UpdateService.showUpdateDialog(context, info);
+                      } else {
+                        final v = await UpdateService.getInstalledVersion();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            backgroundColor: AppColors.primary,
+                            content: Text('Ya tienes la última versión (v$v).'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.system_update_rounded),
+                    label: const Text('Buscar actualizaciones'),
+                  ),
                 ),
               ],
             ),

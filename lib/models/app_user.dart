@@ -27,13 +27,20 @@ enum UserRole {
   bool get canManageProducts =>
       this == UserRole.superAdmin || this == UserRole.warehouseManager;
 
-  /// Registrar ingresos y salidas de almacén.
-  bool get canRegisterMovements => true;
+  /// Ingresar el stock inicial (por única vez y por peso total).
+  bool get canSetInitialStock =>
+      this == UserRole.superAdmin || this == UserRole.warehouseManager;
+
+  /// Registrar ingresos y salidas diarios de almacén.
+  /// El Jefe ingresa solo el stock inicial; a partir de allí el Ayudante (y Super Admin) opera entradas/salidas.
+  bool get canRegisterMovements =>
+      this == UserRole.superAdmin || this == UserRole.warehouseAssistant;
 
   /// Regularizar/saldar entregas pendientes de deudas.
-  bool get canSettleDebts => true;
+  bool get canSettleDebts =>
+      this == UserRole.superAdmin || this == UserRole.warehouseAssistant;
 
-  /// Eliminar movimientos del Kardex (control de integridad de stock).
+  /// Eliminar movimientos del Kardex (control de integridad).
   bool get canDeleteMovements =>
       this == UserRole.superAdmin || this == UserRole.warehouseManager;
 
@@ -55,6 +62,9 @@ enum UserRole {
   bool get canManageUsers =>
       this == UserRole.superAdmin || this == UserRole.warehouseManager;
 
+  /// Puede ver cuentas de Super Admin en listados.
+  bool get canSeeSuperAdmins => this == UserRole.superAdmin;
+
   /// Roles que este usuario tiene permitido crear o administrar.
   List<UserRole> get assignableRoles {
     switch (this) {
@@ -75,11 +85,11 @@ enum UserRole {
   String get permissionsSummary {
     switch (this) {
       case UserRole.superAdmin:
-        return 'Acceso total: usuarios de todos los roles, catálogo, stock, Kardex, deudas, reportes, maestros y respaldos.';
+        return 'Acceso total: usuarios de todos los roles, stock inicial, ingresos/salidas, catálogo, deudas, reportes, maestros y respaldos.';
       case UserRole.warehouseManager:
-        return 'Gestiona stock y catálogo, consulta/genera reportes, administra maestros y crea usuarios Ayudantes de Almacén.';
+        return 'Registra por única vez el stock inicial (por peso total), gestiona el catálogo y maestros, consulta/genera reportes y crea Ayudantes de Almacén.';
       case UserRole.warehouseAssistant:
-        return 'Registra ingresos y salidas de productos, atiende entregas pendientes y consulta/genera reportes PDF y Excel.';
+        return 'Registra ingresos y salidas de productos a partir del stock actual, atiende entregas pendientes y consulta/genera reportes PDF y Excel.';
     }
   }
 }

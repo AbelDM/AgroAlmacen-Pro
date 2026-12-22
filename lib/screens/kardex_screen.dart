@@ -99,15 +99,30 @@ class _KardexScreenState extends State<KardexScreen> {
       ),
     );
     if (ok == true && mov.id != null) {
-      await DatabaseHelper.instance.deleteMovement(mov.id!);
-      await _load();
-      widget.onDataChanged();
+      try {
+        await DatabaseHelper.instance.deleteMovement(
+          mov.id!,
+          actor: AuthService.instance.currentUser,
+        );
+        await _load();
+        widget.onDataChanged();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.danger,
+              content: Text(e.toString().replaceFirst('Bad state: ', '')),
+            ),
+          );
+        }
+      }
     }
   }
 
   void _showDetails(KardexMovement m) {
-    final canDelete =
-        AuthService.instance.currentUser?.role.canDeleteMovements ?? false;
+    final user = AuthService.instance.currentUser;
+    final canDelete = (user?.role.canDeleteMovements ?? false) &&
+        (!m.isInitialStock || (user?.role.isSuperAdmin ?? false));
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -138,11 +153,16 @@ class _KardexScreenState extends State<KardexScreen> {
                 ],
               ),
               const Divider(),
-              _detailRow('Tipo:', m.isEntry ? 'Ingreso' : 'Salida'),
+              _detailRow('Tipo:', m.typeLabel),
               _detailRow('Fecha:', Formatters.dateDisplay(m.date)),
               _detailRow('Nro. Comprobante / Guía:', m.voucherNumber),
               _detailRow('Proveedor / Solicitante:', m.partnerName),
-              if (m.isEntry)
+              if (m.isInitialStock)
+                _detailRow(
+                  'Stock inicial:',
+                  '+${Formatters.qtyWithUnit(m.entryBaseQty, m.productBaseUnit)}',
+                )
+              else if (m.isEntry)
                 _detailRow(
                   'Ingreso:',
                   '${Formatters.packages(m.entryPackages ?? 0, m.productPresentation)} (+${Formatters.qtyWithUnit(m.entryBaseQty, m.productBaseUnit)})',
@@ -201,33 +221,39 @@ class _KardexScreenState extends State<KardexScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final canRegister =
+        AuthService.instance.currentUser?.role.canRegisterMovements ?? false;
+
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () => _openForm('ingreso'),
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('+ Ingreso'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFB71C1C),
+        if (canRegister)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () => _openForm('ingreso'),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('+ Ingreso'),
                   ),
-                  onPressed: () => _openForm('salida'),
-                  icon: const Icon(Icons.remove_rounded),
-                  label: const Text('- Salida'),
                 ),
-              ),
-            ],
-          ),
-        ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFB71C1C),
+                    ),
+                    onPressed: () => _openForm('salida'),
+                    icon: const Icon(Icons.remove_rounded),
+                    label: const Text('- Salida'),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(

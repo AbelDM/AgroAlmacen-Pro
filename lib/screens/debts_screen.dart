@@ -451,7 +451,8 @@ class _DebtsScreenState extends State<DebtsScreen> {
                 _tag(Icons.location_on_outlined, debt.destinationName),
               ],
             ),
-            if (!debt.isSettled) ...[
+            if (!debt.isSettled &&
+                (AuthService.instance.currentUser?.role.canSettleDebts ?? false)) ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,

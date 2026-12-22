@@ -49,12 +49,24 @@ class KardexMovement {
     required this.createdAt,
   });
 
-  bool get isEntry => movementType == 'ingreso';
+  bool get isInitialStock => movementType == 'stock_inicial';
+  bool get isEntry => movementType == 'ingreso' || movementType == 'stock_inicial';
   bool get isExit => movementType == 'salida';
   bool get hadShortage =>
       requestedBaseQty != null && (requestedBaseQty! - exitBaseQty) > 1e-6;
   double get shortageQty =>
       hadShortage ? (requestedBaseQty! - exitBaseQty) : 0.0;
+
+  String get typeLabel {
+    switch (movementType) {
+      case 'stock_inicial':
+        return 'Stock Inicial';
+      case 'ingreso':
+        return 'Ingreso';
+      default:
+        return 'Salida';
+    }
+  }
 
   Map<String, Object?> toMap() {
     return {

@@ -6,8 +6,10 @@ import '../models/master_models.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
 import '../services/auth_service.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
+import 'initial_stock_screen.dart';
 import 'movement_form_screen.dart';
 import 'product_detail_screen.dart';
 
@@ -35,12 +37,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<KardexMovement> _recentMovements = [];
   List<WarehouseDebt> _activeDebts = [];
   List<Product> _searchResults = [];
+  int _pendingInitialStockCount = 0;
+  UpdateInfo? _availableUpdate;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _checkUpdatesSilently();
   }
 
   @override
@@ -57,16 +62,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.dispose();
   }
 
+  Future<void> _checkUpdatesSilently() async {
+    final info = await UpdateService.checkForUpdate();
+    if (mounted && info != null) {
+      setState(() => _availableUpdate = info);
+    }
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     final summary = await DatabaseHelper.instance.getDashboardSummary();
     final recent = await DatabaseHelper.instance.getMovements(limit: 6);
     final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
+    final allProducts = await DatabaseHelper.instance.getProducts();
+    final pendingInitial = allProducts.where((p) => !p.initialStockSet).length;
     if (mounted) {
       setState(() {
         _summary = summary;
         _recentMovements = recent;
         _activeDebts = debts;
+        _pendingInitialStockCount = pendingInitial;
         _loading = false;
       });
     }
@@ -97,6 +112,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _openInitialStock() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const InitialStockScreen()),
+    );
+    if (updated == true) {
+      await _load();
+      widget.onDataChanged();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
@@ -106,11 +132,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
+    final canRegister = user?.role.canRegisterMovements ?? false;
+    final canSetInitial = user?.role.canSetInitialStock ?? false;
+
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Banner automático de actualización disponible (sin pérdida de datos)
+          if (_availableUpdate != null) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.infoContainer,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.info.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.system_update_rounded, color: AppColors.info),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Nueva versión v${_availableUpdate!.latestVersion} disponible',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            color: AppColors.info,
+                          ),
+                        ),
+                        const Text(
+                          'Actualiza sin perder tus datos guardados.',
+                          style: TextStyle(fontSize: 12, color: AppColors.textPrimary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.info,
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () =>
+                        UpdateService.showUpdateDialog(context, _availableUpdate!),
+                    child: const Text('Actualizar'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // Franja de usuario conectado y rol
           if (user != null) ...[
             Container(
@@ -160,35 +237,60 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 12),
           ],
 
-          // Accesos directos grandes para uso con una mano en almacén
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    minimumSize: const Size(0, 56),
-                  ),
-                  onPressed: () => _openMovement('ingreso'),
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 22),
-                  label: const Text('+ Ingreso'),
+          // Acceso directo de Stock Inicial único (Jefe de Almacén y Super Admin)
+          if (canSetInitial) ...[
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _pendingInitialStockCount > 0
+                      ? AppColors.primary
+                      : AppColors.secondary,
+                  minimumSize: const Size(0, 54),
+                ),
+                onPressed: _openInitialStock,
+                icon: const Icon(Icons.scale_rounded, size: 22),
+                label: Text(
+                  _pendingInitialStockCount > 0
+                      ? 'Cargar Stock Inicial (única vez) • $_pendingInitialStockCount pend.'
+                      : 'Stock Inicial Completado (Ver inventario)',
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFB71C1C),
-                    minimumSize: const Size(0, 56),
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          // Accesos directos de operación diaria (Ayudante de Almacén y Super Admin)
+          if (canRegister) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      minimumSize: const Size(0, 56),
+                    ),
+                    onPressed: () => _openMovement('ingreso'),
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 22),
+                    label: const Text('+ Ingreso'),
                   ),
-                  onPressed: () => _openMovement('salida'),
-                  icon: const Icon(Icons.remove_circle_outline_rounded, size: 22),
-                  label: const Text('- Salida'),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFB71C1C),
+                      minimumSize: const Size(0, 56),
+                    ),
+                    onPressed: () => _openMovement('salida'),
+                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 22),
+                    label: const Text('- Salida'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
 
           // Buscador rápido de productos
           TextField(

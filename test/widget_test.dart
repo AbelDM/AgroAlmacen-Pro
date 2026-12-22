@@ -2,6 +2,8 @@ import 'package:agro_almacen_pro/database/database_helper.dart';
 import 'package:agro_almacen_pro/models/app_user.dart';
 import 'package:agro_almacen_pro/services/report_service.dart';
 import 'package:agro_almacen_pro/services/unit_converter.dart';
+import 'package:agro_almacen_pro/services/update_service.dart';
+import 'package:agro_almacen_pro/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -405,6 +407,133 @@ void main() {
         createdByUser: '${nuevoAyudante.fullName} (${nuevoAyudante.role.label})',
       );
       expect(mov.movement.createdByUser, 'Luis Mamani (Ayudante de Almacén)');
+
+      // 8. El Jefe de Almacén nunca debe ver cuentas Super Admin ni en usuarios ni en acceso rápido
+      expect(jefe.role.canSeeSuperAdmins, isFalse);
+      final visibleToJefe = await db.getUsersVisibleTo(jefe);
+      expect(visibleToJefe.any((u) => u.role == UserRole.superAdmin), isFalse);
+      expect(visibleToJefe.any((u) => u.username == 'jefe'), isTrue);
+      expect(visibleToJefe.any((u) => u.username == 'ayudante'), isTrue);
+
+      final quickLoginUsers = await db.getUsersForQuickLogin();
+      expect(quickLoginUsers.any((u) => u.role == UserRole.superAdmin), isFalse);
+
+      final visibleToSuper = await db.getUsersVisibleTo(superAdmin);
+      expect(visibleToSuper.any((u) => u.role == UserRole.superAdmin), isTrue);
+    });
+
+    test('stock inicial por única vez (Jefe por peso total), cálculo de sacos + sobrantes y operación del Ayudante', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final jefe = (await db.authenticate('jefe', '1234'))!;
+      final ayudante = (await db.authenticate('ayudante', '1234'))!;
+      final urea = (await db.getProducts()).firstWhere((p) => p.name == 'Urea'); // 50 kg
+
+      // Separación de permisos: Jefe carga stock inicial, Ayudante registra ingresos/salidas
+      expect(jefe.role.canSetInitialStock, isTrue);
+      expect(jefe.role.canRegisterMovements, isFalse);
+      expect(ayudante.role.canSetInitialStock, isFalse);
+      expect(ayudante.role.canRegisterMovements, isTrue);
+
+      // Ayudante no puede ingresar stock inicial
+      await expectLater(
+        db.setInitialStock(
+          actor: ayudante,
+          productId: urea.id!,
+          inputQuantity: 175,
+          inputUnit: 'kg',
+          date: '2026-12-22',
+        ),
+        throwsStateError,
+      );
+
+      // Jefe ingresa 175 kg por peso total -> 3 sacos + 25 kg sobrantes
+      final initRes = await db.setInitialStock(
+        actor: jefe,
+        productId: urea.id!,
+        inputQuantity: 175,
+        inputUnit: 'kg',
+        date: '2026-12-22',
+      );
+      expect(initRes.movement.isInitialStock, isTrue);
+      expect(initRes.movement.balanceAfter, 175.0);
+
+      var prod = (await db.getProductById(urea.id!))!;
+      expect(prod.initialStockSet, isTrue);
+      expect(prod.currentStock, 175.0);
+      expect(prod.fullPackagesCount, 3);
+      expect(prod.remainderBaseQty, 25.0);
+      expect(prod.stockBreakdownLabel, '3 sacos + 25 kg');
+
+      // Jefe NO puede volver a ingresar stock inicial para el mismo producto
+      await expectLater(
+        db.setInitialStock(
+          actor: jefe,
+          productId: urea.id!,
+          inputQuantity: 200,
+          inputUnit: 'kg',
+          date: '2026-12-22',
+        ),
+        throwsStateError,
+      );
+
+      // Jefe NO puede eliminar el registro de stock inicial
+      await expectLater(
+        db.deleteMovement(initRes.movement.id!, actor: jefe),
+        throwsStateError,
+      );
+
+      // A partir del stock inicial, el Ayudante registra ingreso (+1 saco = +50 kg -> 225 kg)
+      await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-23',
+        voucherNumber: 'G-501',
+        partnerName: 'Proveedor Agrícola',
+        packagesCount: 1,
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        createdByUser: '${ayudante.fullName} (${ayudante.role.label})',
+      );
+      prod = (await db.getProductById(urea.id!))!;
+      expect(prod.currentStock, 225.0);
+      expect(prod.stockBreakdownLabel, '4 sacos + 25 kg');
+
+      // Ayudante registra salida de 40 kg -> 185 kg (3 sacos + 35 kg)
+      await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-24',
+        voucherNumber: 'G-502',
+        partnerName: 'Ing. Mariela',
+        inputQuantity: 40,
+        inputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        createdByUser: '${ayudante.fullName} (${ayudante.role.label})',
+      );
+      prod = (await db.getProductById(urea.id!))!;
+      expect(prod.currentStock, 185.0);
+      expect(prod.fullPackagesCount, 3);
+      expect(prod.remainderBaseQty, 35.0);
+      expect(prod.stockBreakdownLabel, '3 sacos + 35 kg');
+
+      // Verificar formato exacto sin sobrantes
+      expect(
+        Formatters.packagesBreakdown(
+          totalBaseQty: 150,
+          unitWeightInBase: 50,
+          presentation: 'Saco',
+          baseUnit: 'kg',
+        ),
+        '3 sacos exactos',
+      );
+    });
+
+    test('UpdateService compara versiones semánticas correctamente', () {
+      expect(UpdateService.compareVersions('1.2.0', '1.1.1'), greaterThan(0));
+      expect(UpdateService.compareVersions('v1.2.0', '1.2.0'), 0);
+      expect(UpdateService.compareVersions('1.1.9', '1.2.0'), lessThan(0));
+      expect(UpdateService.compareVersions('2.0.0', '1.9.9'), greaterThan(0));
     });
   });
 }
