@@ -19,13 +19,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -58,6 +58,21 @@ jobs:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: AgroAlmacén Pro ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
+          body: |
+            ## AgroAlmacén Pro ${{ inputs.tag || github.ref_name }}
+
+            Aplicativo móvil Android **100% offline-first (SQLite)** para la gestión de almacén (Kardex) de fertilizantes y agroquímicos.
+
+            ### Descarga e Instalación
+            1. Descarga **`AgroAlmacen-Pro-${{ inputs.tag || github.ref_name }}.apk`** en la sección **Assets** de abajo.
+            2. Ábrelo en tu teléfono Android y habilita *"Instalar apps de orígenes desconocidos"* si el sistema lo solicita.
+
+            ### Características destacadas
+            - **30 productos precargados** (27 fertilizantes + 3 agroquímicos) con presentaciones y pesos/volúmenes exactos.
+            - **Maestros precargados:** `Ing. Mariela` (Cebolla), `Ing. Noni Nony` (Almácigo), cultivos `Cebolla` / `Almácigo` y fundos `Fundo Cayma` / `Fundo Posada`.
+            - **Doble unidad automática:** ingresos en sacos/bolsas/cajas/bidones convertidos a `kg` o `L`, y salidas directas en `kg`, `g`, `L` o `mL`.
+            - **Deudas / Pendientes (Backorder):** despachos parciales sin bloquear operación y regularización total o parcial al ingresar nuevo stock.
+            - **Reportes en PDF y Excel (`.xlsx`)** con filtros por día, semana, mes, rango de fechas y maestros, además de copia de seguridad local en `.json`.
           files: |
             release-assets/*.apk
             release-assets/*.sha256.txt
