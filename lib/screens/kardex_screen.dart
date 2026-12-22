@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/movement.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import 'movement_form_screen.dart';
 
@@ -105,6 +106,8 @@ class _KardexScreenState extends State<KardexScreen> {
   }
 
   void _showDetails(KardexMovement m) {
+    final canDelete =
+        AuthService.instance.currentUser?.role.canDeleteMovements ?? false;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -123,14 +126,15 @@ class _KardexScreenState extends State<KardexScreen> {
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Eliminar movimiento',
-                    icon: const Icon(Icons.delete_outline, color: AppColors.danger),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _confirmDelete(m);
-                    },
-                  ),
+                  if (canDelete)
+                    IconButton(
+                      tooltip: 'Eliminar movimiento',
+                      icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _confirmDelete(m);
+                      },
+                    ),
                 ],
               ),
               const Divider(),
@@ -160,6 +164,8 @@ class _KardexScreenState extends State<KardexScreen> {
               ),
               _detailRow('Cultivo:', m.cropName),
               _detailRow('Origen / Destino:', m.originDestination),
+              if (m.createdByUser != null && m.createdByUser!.isNotEmpty)
+                _detailRow('Registrado por:', m.createdByUser!),
               if (m.notes != null && m.notes!.isNotEmpty)
                 _detailRow('Observaciones:', m.notes!),
             ],

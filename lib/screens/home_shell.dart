@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
+import '../models/app_user.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import 'catalog_screen.dart';
 import 'dashboard_screen.dart';
@@ -8,6 +10,7 @@ import 'debts_screen.dart';
 import 'kardex_screen.dart';
 import 'reports_screen.dart';
 import 'settings_masters_screen.dart';
+import 'users_management_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -28,6 +31,8 @@ class _HomeShellState extends State<HomeShell> {
     'Pendientes / Deudas',
     'Reportes y Exportación',
   ];
+
+  AppUser get _user => AuthService.instance.currentUser!;
 
   @override
   void initState() {
@@ -53,6 +58,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openSettings() async {
+    if (!_user.role.canManageMasters) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -62,13 +68,248 @@ class _HomeShellState extends State<HomeShell> {
     _triggerGlobalRefresh();
   }
 
+  Future<void> _openUsers() async {
+    if (!_user.role.canManageUsers) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const UsersManagementScreen()),
+    );
+    _triggerGlobalRefresh();
+  }
+
+  Future<void> _showChangePinDialog() async {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? errorMsg;
+
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Cambiar mi PIN'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: currentCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'PIN actual *'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: newCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Nuevo PIN (mín. 4 caracteres) *',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: confirmCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirmar nuevo PIN *'),
+              ),
+              if (errorMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errorMsg!,
+                  style: const TextStyle(
+                    color: AppColors.danger,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                if (newCtrl.text.trim() != confirmCtrl.text.trim()) {
+                  setLocal(() => errorMsg = 'Los nuevos PIN no coinciden.');
+                  return;
+                }
+                try {
+                  await DatabaseHelper.instance.changeOwnPin(
+                    userId: _user.id!,
+                    currentPin: currentCtrl.text,
+                    newPin: newCtrl.text,
+                  );
+                  await AuthService.instance.refreshCurrentUser();
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  setLocal(() {
+                    errorMsg = e
+                        .toString()
+                        .replaceFirst('Invalid argument(s): ', '')
+                        .replaceFirst('Bad state: ', '');
+                  });
+                }
+              },
+              child: const Text('Actualizar PIN'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    currentCtrl.dispose();
+    newCtrl.dispose();
+    confirmCtrl.dispose();
+
+    if (changed == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.primary,
+          content: Text('PIN actualizado correctamente.'),
+        ),
+      );
+    }
+  }
+
+  void _showAccountSheet() {
+    final user = _user;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 24,
+                    backgroundColor: AppColors.primaryContainer,
+                    child: Icon(
+                      user.role.isSuperAdmin
+                          ? Icons.admin_panel_settings_rounded
+                          : (user.role.isWarehouseManager
+                              ? Icons.manage_accounts_rounded
+                              : Icons.inventory_rounded),
+                      color: AppColors.primary,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user.fullName,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          '@${user.username} • ${user.role.label}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  user.role.permissionsSummary,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (user.role.canManageUsers)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.group_outlined, color: AppColors.primary),
+                  title: const Text('Gestión de Usuarios'),
+                  subtitle: Text(
+                    user.role.isSuperAdmin
+                        ? 'Administrar todos los roles'
+                        : 'Crear y gestionar Ayudantes de Almacén',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openUsers();
+                  },
+                ),
+              if (user.role.canManageMasters)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.settings_outlined, color: AppColors.primary),
+                  title: const Text('Ajustes, Maestros y Respaldo'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openSettings();
+                  },
+                ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.lock_reset_rounded, color: AppColors.info),
+                title: const Text('Cambiar mi PIN'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showChangePinDialog();
+                },
+              ),
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.logout_rounded, color: AppColors.danger),
+                title: const Text(
+                  'Cerrar sesión / Cambiar de usuario',
+                  style: TextStyle(
+                    color: AppColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await AuthService.instance.logout();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final user = _user;
+
     final pages = [
       DashboardScreen(
         refreshToken: _refreshToken,
         onDataChanged: _triggerGlobalRefresh,
         onNavigateTab: _navigateToTab,
+        onOpenUsers: user.role.canManageUsers ? _openUsers : null,
       ),
       CatalogScreen(
         refreshToken: _refreshToken,
@@ -104,10 +345,22 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
+          if (user.role.canManageUsers)
+            IconButton(
+              tooltip: 'Gestión de Usuarios',
+              icon: const Icon(Icons.group_outlined),
+              onPressed: _openUsers,
+            ),
+          if (user.role.canManageMasters)
+            IconButton(
+              tooltip: 'Ajustes, Maestros y Respaldo',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: _openSettings,
+            ),
           IconButton(
-            tooltip: 'Ajustes, Maestros y Respaldo',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: _openSettings,
+            tooltip: 'Mi cuenta (${user.role.label})',
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: _showAccountSheet,
           ),
         ],
       ),

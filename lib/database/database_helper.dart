@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../models/app_user.dart';
 import '../models/debt.dart';
 import '../models/master_models.dart';
 import '../models/movement.dart';
@@ -23,7 +24,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -52,8 +53,61 @@ class DatabaseHelper {
           await _createSchema(db);
           await _seedInitialData(db);
         },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            await _migrateV1ToV2(db);
+          }
+        },
       ),
     );
+  }
+
+  Future<void> _createUsersAndSessionTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        full_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        pin_hash TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_session (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        user_id INTEGER,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+      )
+    ''');
+  }
+
+  Future<void> _migrateV1ToV2(Database db) async {
+    await _createUsersAndSessionTables(db);
+    // Agregar columna de auditoría a movements si no existe
+    final cols = await db.rawQuery('PRAGMA table_info(movements)');
+    final hasCreatedBy = cols.any((c) => c['name'] == 'created_by_user');
+    if (!hasCreatedBy) {
+      await db.execute('ALTER TABLE movements ADD COLUMN created_by_user TEXT');
+    }
+
+    final existingUsers = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM users'),
+        ) ??
+        0;
+    if (existingUsers == 0) {
+      final now = DateTime.now().toIso8601String();
+      final batch = db.batch();
+      for (final user in SeedData.initialUsers(now)) {
+        batch.insert('users', user.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await batch.commit(noResult: true);
+    }
   }
 
   Future<void> _createSchema(Database db) async {
@@ -93,6 +147,7 @@ class DatabaseHelper {
         origin_destination TEXT NOT NULL,
         notes TEXT,
         debt_id INTEGER,
+        created_by_user TEXT,
         created_at TEXT NOT NULL,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
       )
@@ -143,6 +198,8 @@ class DatabaseHelper {
       )
     ''');
 
+    await _createUsersAndSessionTables(db);
+
     await db.execute('CREATE INDEX idx_movements_product_date ON movements(product_id, date, id)');
     await db.execute('CREATE INDEX idx_movements_date ON movements(date)');
     await db.execute('CREATE INDEX idx_debts_product_status ON debts(product_id, status)');
@@ -152,6 +209,9 @@ class DatabaseHelper {
     final now = DateTime.now().toIso8601String();
     final batch = db.batch();
 
+    for (final user in SeedData.initialUsers(now)) {
+      batch.insert('users', user.toMap());
+    }
     for (final product in SeedData.initialProducts(now)) {
       batch.insert('products', product.toMap());
     }
@@ -280,6 +340,7 @@ class DatabaseHelper {
     required String cropName,
     required String originDestination,
     String? notes,
+    String? createdByUser,
   }) async {
     if (packagesCount <= 0) {
       throw ArgumentError('La cantidad de ingreso debe ser mayor a cero.');
@@ -324,6 +385,7 @@ class DatabaseHelper {
         'origin_destination': originDestination.trim(),
         'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
         'debt_id': null,
+        'created_by_user': createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim(),
         'created_at': now,
       });
 
@@ -363,6 +425,7 @@ class DatabaseHelper {
     required String cropName,
     required String originDestination,
     String? notes,
+    String? createdByUser,
     bool allowPartialAndDebt = true,
   }) async {
     if (inputQuantity <= 0) {
@@ -432,6 +495,7 @@ class DatabaseHelper {
         'origin_destination': originDestination.trim(),
         'notes': finalNotes,
         'debt_id': null,
+        'created_by_user': createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim(),
         'created_at': now,
       });
 
@@ -492,6 +556,7 @@ class DatabaseHelper {
     required String date,
     required String voucherNumber,
     String? notes,
+    String? createdByUser,
   }) async {
     if (settleBaseQty <= 0) {
       throw ArgumentError('La cantidad a entregar debe ser mayor a cero.');
@@ -570,6 +635,7 @@ class DatabaseHelper {
         'origin_destination': debt.destinationName,
         'notes': finalNote,
         'debt_id': debtId,
+        'created_by_user': createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim(),
         'created_at': now,
       });
 
@@ -965,6 +1031,259 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
+  // USUARIOS, AUTENTICACIÓN Y CONTROL DE ROLES
+  // ===========================================================================
+
+  Future<List<AppUser>> getUsers({bool onlyActive = false}) async {
+    final db = await database;
+    final rows = await db.query(
+      'users',
+      where: onlyActive ? 'is_active = 1' : null,
+      orderBy: '''
+        CASE role
+          WHEN 'super_admin' THEN 1
+          WHEN 'jefe_almacen' THEN 2
+          ELSE 3
+        END ASC,
+        full_name COLLATE NOCASE ASC
+      ''',
+    );
+    return rows.map(AppUser.fromMap).toList();
+  }
+
+  Future<AppUser?> getUserById(int id) async {
+    final db = await database;
+    final rows = await db.query('users', where: 'id = ?', whereArgs: [id], limit: 1);
+    if (rows.isEmpty) return null;
+    return AppUser.fromMap(rows.first);
+  }
+
+  Future<AppUser?> authenticate(String username, String pin) async {
+    final db = await database;
+    final normalized = username.trim().toLowerCase();
+    final rows = await db.query(
+      'users',
+      where: 'LOWER(username) = ? AND is_active = 1',
+      whereArgs: [normalized],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final user = AppUser.fromMap(rows.first);
+    if (!user.verifyPin(pin)) return null;
+    await saveSessionUser(user.id!);
+    return user;
+  }
+
+  Future<void> saveSessionUser(int userId) async {
+    final db = await database;
+    await db.insert(
+      'app_session',
+      {
+        'id': 1,
+        'user_id': userId,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> clearSession() async {
+    final db = await database;
+    await db.delete('app_session');
+  }
+
+  Future<AppUser?> getCurrentSessionUser() async {
+    final db = await database;
+    final sessionRows = await db.query('app_session', where: 'id = 1', limit: 1);
+    if (sessionRows.isEmpty) return null;
+    final userId = sessionRows.first['user_id'] as int?;
+    if (userId == null) return null;
+    final user = await getUserById(userId);
+    if (user == null || !user.isActive) {
+      await clearSession();
+      return null;
+    }
+    return user;
+  }
+
+  /// Crea un nuevo usuario validando estrictamente los permisos del usuario [actor].
+  Future<AppUser> createUser({
+    required AppUser actor,
+    required String username,
+    required String fullName,
+    required UserRole role,
+    required String pin,
+  }) async {
+    if (!actor.role.canManageRole(role)) {
+      throw StateError(
+        'Su rol (${actor.role.label}) no tiene permiso para crear usuarios con rol ${role.label}.',
+      );
+    }
+    final cleanUsername = username.trim().toLowerCase();
+    if (cleanUsername.length < 3 || cleanUsername.contains(' ')) {
+      throw ArgumentError(
+        'El usuario debe tener al menos 3 caracteres y sin espacios.',
+      );
+    }
+    if (fullName.trim().isEmpty) {
+      throw ArgumentError('Ingrese el nombre completo del usuario.');
+    }
+    if (pin.trim().length < 4) {
+      throw ArgumentError('El PIN / clave debe tener al menos 4 caracteres.');
+    }
+
+    final db = await database;
+    final existing = await db.query(
+      'users',
+      where: 'LOWER(username) = ?',
+      whereArgs: [cleanUsername],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      throw StateError('Ya existe un usuario con el identificador "$cleanUsername".');
+    }
+
+    final now = DateTime.now().toIso8601String();
+    final newUser = AppUser(
+      username: cleanUsername,
+      fullName: fullName.trim(),
+      role: role,
+      pinHash: AppUser.hashPin(cleanUsername, pin),
+      isActive: true,
+      createdBy: actor.fullName,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final id = await db.insert('users', newUser.toMap());
+    return newUser.copyWith(id: id);
+  }
+
+  /// Actualiza datos, rol, estado o PIN de un usuario existente validando permisos de [actor].
+  Future<AppUser> updateUser({
+    required AppUser actor,
+    required int targetUserId,
+    required String fullName,
+    required UserRole role,
+    required bool isActive,
+    String? newPin,
+  }) async {
+    final target = await getUserById(targetUserId);
+    if (target == null) {
+      throw StateError('Usuario no encontrado.');
+    }
+    if (!actor.role.canManageRole(target.role) || !actor.role.canManageRole(role)) {
+      throw StateError(
+        'Su rol (${actor.role.label}) no tiene permiso para modificar este usuario o asignar el rol ${role.label}.',
+      );
+    }
+    if (fullName.trim().isEmpty) {
+      throw ArgumentError('El nombre completo no puede estar vacío.');
+    }
+    if (newPin != null && newPin.trim().isNotEmpty && newPin.trim().length < 4) {
+      throw ArgumentError('El nuevo PIN / clave debe tener al menos 4 caracteres.');
+    }
+
+    final db = await database;
+    // Proteger al último Super Admin activo
+    if (target.role == UserRole.superAdmin &&
+        (!isActive || role != UserRole.superAdmin)) {
+      final activeSuperAdmins = Sqflite.firstIntValue(await db.rawQuery(
+            "SELECT COUNT(*) FROM users WHERE role = 'super_admin' AND is_active = 1 AND id != ?",
+            [targetUserId],
+          )) ??
+          0;
+      if (activeSuperAdmins == 0) {
+        throw StateError(
+          'Debe permanecer al menos un Super Admin activo en el sistema.',
+        );
+      }
+    }
+
+    final now = DateTime.now().toIso8601String();
+    final updated = target.copyWith(
+      fullName: fullName.trim(),
+      role: role,
+      isActive: isActive,
+      pinHash: (newPin != null && newPin.trim().isNotEmpty)
+          ? AppUser.hashPin(target.username, newPin)
+          : target.pinHash,
+      updatedAt: now,
+    );
+
+    await db.update(
+      'users',
+      updated.toMap(),
+      where: 'id = ?',
+      whereArgs: [targetUserId],
+    );
+    return updated;
+  }
+
+  /// Permite que cualquier usuario cambie su propio PIN verificando su PIN actual.
+  Future<AppUser> changeOwnPin({
+    required int userId,
+    required String currentPin,
+    required String newPin,
+  }) async {
+    final user = await getUserById(userId);
+    if (user == null) {
+      throw StateError('Usuario no encontrado.');
+    }
+    if (!user.verifyPin(currentPin)) {
+      throw ArgumentError('El PIN actual es incorrecto.');
+    }
+    if (newPin.trim().length < 4) {
+      throw ArgumentError('El nuevo PIN debe tener al menos 4 caracteres.');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final updated = user.copyWith(
+      pinHash: AppUser.hashPin(user.username, newPin),
+      updatedAt: now,
+    );
+    await db.update(
+      'users',
+      {'pin_hash': updated.pinHash, 'updated_at': now},
+      where: 'id = ?',
+      whereArgs: [userId],
+    );
+    return updated;
+  }
+
+  /// Elimina un usuario validando permisos de [actor] y protegiendo al propio usuario y último Super Admin.
+  Future<void> deleteUser({
+    required AppUser actor,
+    required int targetUserId,
+  }) async {
+    if (actor.id == targetUserId) {
+      throw StateError('No puede eliminar su propio usuario con sesión activa.');
+    }
+    final target = await getUserById(targetUserId);
+    if (target == null) return;
+    if (!actor.role.canManageRole(target.role)) {
+      throw StateError(
+        'Su rol (${actor.role.label}) no tiene permiso para eliminar usuarios con rol ${target.role.label}.',
+      );
+    }
+
+    final db = await database;
+    if (target.role == UserRole.superAdmin) {
+      final activeSuperAdmins = Sqflite.firstIntValue(await db.rawQuery(
+            "SELECT COUNT(*) FROM users WHERE role = 'super_admin' AND is_active = 1 AND id != ?",
+            [targetUserId],
+          )) ??
+          0;
+      if (activeSuperAdmins == 0) {
+        throw StateError('Debe existir al menos un Super Admin activo.');
+      }
+    }
+
+    await db.delete('users', where: 'id = ?', whereArgs: [targetUserId]);
+  }
+
+  // ===========================================================================
   // COPIA DE SEGURIDAD LOCAL (EXPORTAR / IMPORTAR JSON ATÓMICO)
   // ===========================================================================
 
@@ -974,6 +1293,7 @@ class DatabaseHelper {
       'app': 'AgroAlmacenPro',
       'schema_version': _dbVersion,
       'exported_at': DateTime.now().toIso8601String(),
+      'users': await db.query('users', orderBy: 'id ASC'),
       'products': await db.query('products', orderBy: 'id ASC'),
       'movements': await db.query('movements', orderBy: 'id ASC'),
       'debts': await db.query('debts', orderBy: 'id ASC'),
@@ -1004,6 +1324,10 @@ class DatabaseHelper {
       await txn.delete('crops');
       await txn.delete('locations');
 
+      if (decoded['users'] is List && (decoded['users'] as List).isNotEmpty) {
+        await txn.delete('users');
+      }
+
       Future<void> insertRows(String table, dynamic list) async {
         if (list is! List) return;
         for (final item in list) {
@@ -1013,6 +1337,9 @@ class DatabaseHelper {
         }
       }
 
+      if (decoded['users'] is List && (decoded['users'] as List).isNotEmpty) {
+        await insertRows('users', decoded['users']);
+      }
       await insertRows('products', decoded['products']);
       await insertRows('movements', decoded['movements']);
       await insertRows('debts', decoded['debts']);

@@ -4,6 +4,7 @@ import '../database/database_helper.dart';
 import '../models/debt.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
 import 'movement_form_screen.dart';
@@ -86,6 +87,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final prod = _product;
+    final canManageProducts =
+        AuthService.instance.currentUser?.role.canManageProducts ?? false;
 
     return PopScope(
       canPop: false,
@@ -96,7 +99,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         appBar: AppBar(
           title: Text(prod?.name ?? 'Detalle del Producto'),
           actions: [
-            if (prod != null)
+            if (prod != null && canManageProducts)
               IconButton(
                 tooltip: 'Editar producto',
                 icon: const Icon(Icons.edit_outlined),

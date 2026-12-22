@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/product.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
 import 'product_detail_screen.dart';
@@ -163,15 +164,20 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openCreateOrEdit(),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Nuevo Producto'),
-      ),
+      floatingActionButton:
+          (AuthService.instance.currentUser?.role.canManageProducts ?? false)
+              ? FloatingActionButton.extended(
+                  onPressed: () => _openCreateOrEdit(),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Nuevo Producto'),
+                )
+              : null,
     );
   }
 
   Widget _buildProductCard(Product p) {
+    final canManageProducts =
+        AuthService.instance.currentUser?.role.canManageProducts ?? false;
     final stockColor = p.isLowStock
         ? AppColors.warning
         : (p.currentStock > 0 ? AppColors.primary : AppColors.textSecondary);
@@ -246,11 +252,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   ),
                 ],
               ),
-              IconButton(
-                tooltip: 'Editar',
-                icon: const Icon(Icons.edit_outlined, size: 20),
-                onPressed: () => _openCreateOrEdit(product: p),
-              ),
+              if (canManageProducts)
+                IconButton(
+                  tooltip: 'Editar',
+                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  onPressed: () => _openCreateOrEdit(product: p),
+                ),
             ],
           ),
         ),

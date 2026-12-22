@@ -5,6 +5,7 @@ import '../models/debt.dart';
 import '../models/master_models.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
 import 'movement_form_screen.dart';
@@ -14,12 +15,14 @@ class DashboardScreen extends StatefulWidget {
   final int refreshToken;
   final VoidCallback onDataChanged;
   final ValueChanged<int> onNavigateTab;
+  final VoidCallback? onOpenUsers;
 
   const DashboardScreen({
     super.key,
     required this.refreshToken,
     required this.onDataChanged,
     required this.onNavigateTab,
+    this.onOpenUsers,
   });
 
   @override
@@ -97,6 +100,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
+    final user = AuthService.instance.currentUser;
 
     if (_loading || summary == null) {
       return const Center(child: CircularProgressIndicator());
@@ -107,6 +111,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Franja de usuario conectado y rol
+          if (user != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.verified_user_rounded,
+                      color: AppColors.primary, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user.fullName,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          'Rol: ${user.role.label}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (widget.onOpenUsers != null)
+                    TextButton.icon(
+                      onPressed: widget.onOpenUsers,
+                      icon: const Icon(Icons.group_add_outlined, size: 18),
+                      label: const Text('Usuarios'),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // Accesos directos grandes para uso con una mano en almacén
           Row(
             children: [

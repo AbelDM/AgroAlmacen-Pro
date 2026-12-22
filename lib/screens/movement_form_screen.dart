@@ -4,6 +4,7 @@ import '../database/database_helper.dart';
 import '../models/debt.dart';
 import '../models/master_models.dart';
 import '../models/product.dart';
+import '../services/auth_service.dart';
 import '../services/unit_converter.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
@@ -354,6 +355,11 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         );
       }
 
+      final currentUser = AuthService.instance.currentUser;
+      final actorLabel = currentUser != null
+          ? '${currentUser.fullName} (${currentUser.role.label})'
+          : null;
+
       if (_isEntry) {
         final result = await DatabaseHelper.instance.recordEntry(
           productId: prod.id!,
@@ -364,6 +370,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           cropName: _selectedCrop,
           originDestination: _selectedLocation,
           notes: _notesCtrl.text,
+          createdByUser: actorLabel,
         );
 
         if (!mounted) return;
@@ -413,6 +420,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           cropName: _selectedCrop,
           originDestination: _selectedLocation,
           notes: _notesCtrl.text,
+          createdByUser: actorLabel,
           allowPartialAndDebt: true,
         );
 

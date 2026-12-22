@@ -20,6 +20,7 @@ class KardexMovement {
   final String originDestination; // Origen / Destino (Fundo)
   final String? notes;
   final int? debtId;
+  final String? createdByUser;
   final String createdAt;
 
   const KardexMovement({
@@ -44,6 +45,7 @@ class KardexMovement {
     required this.originDestination,
     this.notes,
     this.debtId,
+    this.createdByUser,
     required this.createdAt,
   });
 
@@ -73,6 +75,7 @@ class KardexMovement {
       'origin_destination': originDestination,
       'notes': notes,
       'debt_id': debtId,
+      'created_by_user': createdByUser,
       'created_at': createdAt,
     };
   }
@@ -100,6 +103,7 @@ class KardexMovement {
       originDestination: map['origin_destination'] as String,
       notes: map['notes'] as String?,
       debtId: map['debt_id'] as int?,
+      createdByUser: map['created_by_user'] as String?,
       createdAt: map['created_at'] as String,
     );
   }

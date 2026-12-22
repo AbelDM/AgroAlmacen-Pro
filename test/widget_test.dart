@@ -1,4 +1,5 @@
 import 'package:agro_almacen_pro/database/database_helper.dart';
+import 'package:agro_almacen_pro/models/app_user.dart';
 import 'package:agro_almacen_pro/services/report_service.dart';
 import 'package:agro_almacen_pro/services/unit_converter.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -274,6 +275,136 @@ void main() {
         periodLabel: 'Diciembre 2026',
       );
       expect(debtsXlsx.sublist(0, 2), [0x50, 0x4B]);
+    });
+
+    test('sistema de 3 usuarios, roles, permisos y creación controlada', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      // 1. Precarga exacta de los 3 usuarios iniciales
+      final users = await db.getUsers();
+      expect(users.length, 3);
+      expect(users.map((u) => u.username), containsAll(['admin', 'jefe', 'ayudante']));
+
+      // 2. Autenticación y persistencia de sesión
+      expect(await db.authenticate('admin', '0000'), isNull);
+      final superAdmin = await db.authenticate('admin', '1234');
+      expect(superAdmin, isNotNull);
+      expect(superAdmin!.role, UserRole.superAdmin);
+      expect((await db.getCurrentSessionUser())?.username, 'admin');
+
+      final jefe = await db.authenticate('jefe', '1234');
+      expect(jefe, isNotNull);
+      expect(jefe!.role, UserRole.warehouseManager);
+
+      final ayudante = await db.authenticate('ayudante', '1234');
+      expect(ayudante, isNotNull);
+      expect(ayudante!.role, UserRole.warehouseAssistant);
+
+      // 3. Matriz de permisos por rol
+      expect(superAdmin.role.canManageProducts, isTrue);
+      expect(superAdmin.role.canManageUsers, isTrue);
+      expect(superAdmin.role.canRestoreBackup, isTrue);
+      expect(superAdmin.role.assignableRoles.length, 3);
+
+      expect(jefe.role.canManageProducts, isTrue);
+      expect(jefe.role.canViewAndExportReports, isTrue);
+      expect(jefe.role.canManageUsers, isTrue);
+      expect(jefe.role.assignableRoles, [UserRole.warehouseAssistant]);
+      expect(jefe.role.canRestoreBackup, isFalse);
+
+      expect(ayudante.role.canRegisterMovements, isTrue);
+      expect(ayudante.role.canViewAndExportReports, isTrue);
+      expect(ayudante.role.canManageProducts, isFalse);
+      expect(ayudante.role.canDeleteMovements, isFalse);
+      expect(ayudante.role.canManageUsers, isFalse);
+
+      // 4. Jefe de Almacén puede crear ayudantes, pero NO jefes ni super admins
+      final nuevoAyudante = await db.createUser(
+        actor: jefe,
+        username: 'ayudante2',
+        fullName: 'Luis Mamani',
+        role: UserRole.warehouseAssistant,
+        pin: '5678',
+      );
+      expect(nuevoAyudante.role, UserRole.warehouseAssistant);
+      expect(await db.authenticate('ayudante2', '5678'), isNotNull);
+
+      await expectLater(
+        db.createUser(
+          actor: jefe,
+          username: 'jefe2',
+          fullName: 'Otro Jefe',
+          role: UserRole.warehouseManager,
+          pin: '5678',
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        db.createUser(
+          actor: jefe,
+          username: 'admin2',
+          fullName: 'Otro Admin',
+          role: UserRole.superAdmin,
+          pin: '5678',
+        ),
+        throwsStateError,
+      );
+
+      // 5. Ayudante de Almacén no puede crear ningún usuario
+      await expectLater(
+        db.createUser(
+          actor: ayudante,
+          username: 'ayudante3',
+          fullName: 'No permitido',
+          role: UserRole.warehouseAssistant,
+          pin: '5678',
+        ),
+        throwsStateError,
+      );
+
+      // 6. Super Admin puede crear cualquier rol y protege al último Super Admin activo
+      final nuevoJefe = await db.createUser(
+        actor: superAdmin,
+        username: 'jefe2',
+        fullName: 'Ana Torres',
+        role: UserRole.warehouseManager,
+        pin: '4321',
+      );
+      expect(nuevoJefe.role, UserRole.warehouseManager);
+
+      await expectLater(
+        db.updateUser(
+          actor: superAdmin,
+          targetUserId: superAdmin.id!,
+          fullName: superAdmin.fullName,
+          role: UserRole.superAdmin,
+          isActive: false,
+        ),
+        throwsStateError,
+      );
+
+      // 7. Cambio de propio PIN y auditoría en movimientos
+      await db.changeOwnPin(
+        userId: ayudante.id!,
+        currentPin: '1234',
+        newPin: '9999',
+      );
+      expect(await db.authenticate('ayudante', '1234'), isNull);
+      expect(await db.authenticate('ayudante', '9999'), isNotNull);
+
+      final urea = (await db.getProducts()).firstWhere((p) => p.name == 'Urea');
+      final mov = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-22',
+        voucherNumber: 'G-777',
+        partnerName: 'AgroProveedor',
+        packagesCount: 1,
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        createdByUser: '${nuevoAyudante.fullName} (${nuevoAyudante.role.label})',
+      );
+      expect(mov.movement.createdByUser, 'Luis Mamani (Ayudante de Almacén)');
     });
   });
 }

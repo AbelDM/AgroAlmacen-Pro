@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/debt.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 
 class DebtsScreen extends StatefulWidget {
@@ -207,6 +208,10 @@ class _DebtsScreenState extends State<DebtsScreen> {
                         return;
                       }
                       try {
+                        final currentUser = AuthService.instance.currentUser;
+                        final actorLabel = currentUser != null
+                            ? '${currentUser.fullName} (${currentUser.role.label})'
+                            : null;
                         await DatabaseHelper.instance.settleDebt(
                           debtId: debt.id!,
                           settleBaseQty: parsed,
@@ -215,6 +220,7 @@ class _DebtsScreenState extends State<DebtsScreen> {
                               ? debt.voucherNumber
                               : voucherCtrl.text.trim(),
                           notes: notesCtrl.text,
+                          createdByUser: actorLabel,
                         );
                         if (ctx.mounted) Navigator.pop(ctx, true);
                       } catch (e) {

@@ -68,6 +68,7 @@ jobs:
             2. Ábrelo en tu teléfono Android y habilita *"Instalar apps de orígenes desconocidos"* si el sistema lo solicita.
 
             ### Características destacadas
+            - **3 roles de usuario y permisos:** Super Admin (acceso total), Jefe de Almacén (gestión de stock, reportes y creación de Ayudantes) y Ayudante de Almacén (registro de ingresos/salidas y generación de reportes). Accesos iniciales: `admin`, `jefe`, `ayudante` (PIN `1234`).
             - **30 productos precargados** (27 fertilizantes + 3 agroquímicos) con presentaciones y pesos/volúmenes exactos.
             - **Maestros precargados:** `Ing. Mariela` (Cebolla), `Ing. Noni Nony` (Almácigo), cultivos `Cebolla` / `Almácigo` y fundos `Fundo Cayma` / `Fundo Posada`.
             - **Doble unidad automática:** ingresos en sacos/bolsas/cajas/bidones convertidos a `kg` o `L`, y salidas directas en `kg`, `g`, `L` o `mL`.

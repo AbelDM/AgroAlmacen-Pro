@@ -17,6 +17,10 @@ Puedes descargar la última versión instalable (`.apk`) o versiones anteriores 
 
 ## Características principales
 
+- **Control de usuarios y roles (3 niveles):**
+  - **Super Admin** (`admin` / PIN inicial `1234`): acceso total a toda la aplicación, gestión de usuarios de todos los roles, catálogo, stock, eliminación de movimientos, maestros y respaldo/restauración.
+  - **Jefe de Almacén** (`jefe` / PIN inicial `1234`): gestiona stock y catálogo, consulta/genera reportes PDF y Excel, administra maestros, exporta respaldos y **crea/administra usuarios Ayudante(s) de Almacén**.
+  - **Ayudante de Almacén** (`ayudante` / PIN inicial `1234`): registra ingresos y salidas de productos, atiende entregas pendientes y consulta/genera reportes PDF y Excel.
 - **100% Offline-First (SQLite local):** funciona en campo sin depender de internet ni servidores externos.
 - **Lógica de doble unidad (presentación ↔ peso/volumen):**
   - **Ingresos:** se registran por cantidad de presentaciones (`Sacos`, `Bolsas`, `Cajas`, `Bidones`) y se convierten automáticamente a la unidad base (`kg` o `L`).

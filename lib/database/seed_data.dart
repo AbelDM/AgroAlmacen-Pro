@@ -1,7 +1,41 @@
+import '../models/app_user.dart';
 import '../models/master_models.dart';
 import '../models/product.dart';
 
 class SeedData {
+  static List<AppUser> initialUsers(String timestamp) => [
+        AppUser(
+          username: 'admin',
+          fullName: 'Super Administrador',
+          role: UserRole.superAdmin,
+          pinHash: AppUser.hashPin('admin', '1234'),
+          isActive: true,
+          createdBy: 'sistema',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        ),
+        AppUser(
+          username: 'jefe',
+          fullName: 'Jefe de Almacén',
+          role: UserRole.warehouseManager,
+          pinHash: AppUser.hashPin('jefe', '1234'),
+          isActive: true,
+          createdBy: 'sistema',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        ),
+        AppUser(
+          username: 'ayudante',
+          fullName: 'Ayudante de Almacén',
+          role: UserRole.warehouseAssistant,
+          pinHash: AppUser.hashPin('ayudante', '1234'),
+          isActive: true,
+          createdBy: 'sistema',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        ),
+      ];
+
   static List<Product> initialProducts(String timestamp) {
     Product fert(String name, String presentation, double weight) => Product(
           name: name,

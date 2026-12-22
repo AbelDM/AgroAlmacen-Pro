@@ -496,6 +496,7 @@ class ReportService {
       'Unidad',
       'Cultivo',
       'Origen / Destino',
+      'Registrado por',
       'Observaciones',
     ];
     sheet.appendRow(headers.map((h) => TextCellValue(h)).toList());
@@ -531,6 +532,7 @@ class ReportService {
         TextCellValue(m.productBaseUnit),
         TextCellValue(m.cropName),
         TextCellValue(m.originDestination),
+        TextCellValue(m.createdByUser ?? ''),
         TextCellValue(m.notes ?? ''),
       ]);
     }

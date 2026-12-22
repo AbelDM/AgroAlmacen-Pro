@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/master_models.dart';
+import '../services/auth_service.dart';
 import '../services/backup_service.dart';
 import '../theme/app_theme.dart';
 
@@ -483,14 +484,36 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _backupBusy ? null : _importBackup,
-                    icon: const Icon(Icons.restore_rounded),
-                    label: const Text('Importar / Restaurar Respaldo'),
+                if (AuthService.instance.currentUser?.role.canRestoreBackup ?? false)
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _backupBusy ? null : _importBackup,
+                      icon: const Icon(Icons.restore_rounded),
+                      label: const Text('Importar / Restaurar Respaldo'),
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.lock_outline, size: 18, color: AppColors.textSecondary),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'La restauración completa de base de datos está reservada al Super Admin.',
+                            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
                 if (_backupBusy) ...[
                   const SizedBox(height: 16),
                   const LinearProgressIndicator(),
@@ -512,7 +535,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 SizedBox(height: 6),
                 Text(
-                  'Versión 1.0.0 • Offline-First SQLite\nGestión de Kardex agrícola con control de doble unidad (presentaciones a kg/L), deudas por stock insuficiente y reportes PDF / Excel.',
+                  'Versión 1.1.0 • Offline-First SQLite\nGestión de Kardex agrícola con control de roles (Super Admin, Jefe y Ayudante de Almacén), doble unidad, deudas por stock insuficiente y reportes PDF / Excel.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
               ],

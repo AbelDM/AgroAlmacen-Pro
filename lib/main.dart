@@ -3,10 +3,13 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'screens/home_shell.dart';
+import 'screens/login_screen.dart';
+import 'services/auth_service.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AuthService.instance.restoreSession();
   runApp(const AgroAlmacenApp());
 }
 
@@ -29,7 +32,20 @@ class AgroAlmacenApp extends StatelessWidget {
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
       ],
-      home: const HomeShell(),
+      home: ListenableBuilder(
+        listenable: AuthService.instance,
+        builder: (context, _) {
+          if (!AuthService.instance.isInitialized) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (!AuthService.instance.isLoggedIn) {
+            return const LoginScreen();
+          }
+          return const HomeShell();
+        },
+      ),
     );
   }
 }
