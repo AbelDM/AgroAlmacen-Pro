@@ -36,6 +36,7 @@ android {
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
+            enableV4Signing = false
         }
         create("release") {
             if (keystorePropertiesFile.exists()) {
@@ -47,6 +48,7 @@ android {
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
+            enableV4Signing = false
         }
     }
 
@@ -59,6 +61,24 @@ android {
             }
             isMinifyEnabled = false
             isShrinkResources = false
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/*.version",
+                "META-INF/androidx/**",
+                "META-INF/version-control-info.textproto",
+                "META-INF/com/android/build/gradle/**",
+            )
         }
     }
 }

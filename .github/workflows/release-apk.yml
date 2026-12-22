@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Versión del release (ej. v1.1.1)'
+        description: 'Versión del release (ej. v1.3.1)'
         required: true
         type: string
 
@@ -60,21 +60,35 @@ jobs:
           storeFile=release.jks
           EOF
 
-      - name: Build Android Release APK
-        run: flutter build apk --release
-
-      - name: Verify APK Signature (v1 + v2 + v3)
-        run: |
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          "$APKSIGNER" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Prepare versioned APK artifact
+      - name: Build Universal ARM APK (arm64 + armv7, sin x86_64)
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           mkdir -p release-assets
+          flutter build apk --release --target-platform android-arm64,android-arm
           cp build/app/outputs/flutter-apk/app-release.apk "release-assets/AgroAlmacen-Pro-${TAG_NAME}.apk"
-          sha256sum "release-assets/AgroAlmacen-Pro-${TAG_NAME}.apk" > "release-assets/AgroAlmacen-Pro-${TAG_NAME}.sha256.txt"
+
+      - name: Build Lightweight 64-bit APK (arm64-v8a)
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk "release-assets/AgroAlmacen-Pro-${TAG_NAME}_arm64.apk"
+
+      - name: Verify APK Signatures (v1 + v2 + v3) and 16KB Alignment
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -n 1)
+          for apk in release-assets/*.apk; do
+            echo "=== Verifying $apk ==="
+            ls -lh "$apk"
+            "$ZIPALIGN" -c -P 16 4 "$apk"
+            "$APKSIGNER" verify --verbose --print-certs --min-sdk-version 21 "$apk"
+          done
+          sha256sum release-assets/*.apk > "release-assets/AgroAlmacen-Pro-${TAG_NAME}.sha256.txt"
+          cat "release-assets/AgroAlmacen-Pro-${TAG_NAME}.sha256.txt"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -87,17 +101,15 @@ jobs:
 
             Aplicativo móvil Android **100% offline-first (SQLite)** para la gestión de almacén (Kardex) de fertilizantes y agroquímicos.
 
-            ### Descarga e Instalación
-            1. Descarga **`AgroAlmacen-Pro-${{ inputs.tag || github.ref_name }}.apk`** en la sección **Assets** de abajo.
-            2. Si habías instalado una versión previa de prueba (`v1.0.0` / `v1.1.0`), desinstálala una sola vez antes de instalar esta versión firmada con certificado oficial de release (a partir de ahora todas las futuras actualizaciones se instalarán encima sin perder datos).
-            3. Ábrelo en tu teléfono Android y habilita *"Instalar apps de orígenes desconocidos"* si el sistema lo solicita.
+            ### Descarga e Instalación (actualiza sin perder datos)
+            - **Recomendado (teléfonos modernos 64-bit — más ligero y rápido):** descarga **`AgroAlmacen-Pro-${{ inputs.tag || github.ref_name }}_arm64.apk`** (~24 MB).
+            - **Universal (todos los teléfonos Android 64-bit y 32-bit):** descarga **`AgroAlmacen-Pro-${{ inputs.tag || github.ref_name }}.apk`** (~45 MB).
 
-            ### Novedades y características
-            - **Stock inicial único por peso total (Jefe de Almacén):** el Jefe registra una única vez el stock inicial de cada producto en peso/volumen total y el sistema calcula automáticamente los sacos/bidones completos y sobrantes exactos (ej. `175 kg = 3 sacos + 25 kg`).
-            - **Operación separada por rol:** a partir del stock inicial, el **Ayudante de Almacén** registra ingresos y salidas diarios actualizando el saldo en tiempo real, y consulta/genera reportes PDF y Excel.
-            - **Privacidad de Super Admin:** el Jefe de Almacén no puede ver cuentas de Super Admin en el sistema ni en accesos rápidos.
-            - **Actualización directa sin pérdida de datos:** verificador de actualizaciones integrado desde GitHub Releases con descarga y actualización en sitio sobre el mismo Keystore oficial (v1 + v2 + v3) y migración automática de SQLite sin reiniciar datos.
-            - **Icono creativo personalizado**, 30 productos precargados, control de Deudas/Pendientes (Backorder), reportes en PDF/Excel y copia de seguridad local en `.json`.
+            > **Consejo para Xiaomi / HyperOS / Android:** espera a que la descarga llegue al **100%** y abre el archivo desde tu **Administrador de Archivos** oficial (carpeta `Download`), no desde la notificación del navegador.
+
+            ### Novedades
+            - **Empaquetado optimizado:** APK hasta 62% más ligero (`_arm64.apk`), limpieza de metadatos `META-INF` sin firmar, alineación 16 KB y firma verificada v1 + v2 + v3 con el mismo certificado oficial permanente (`CN=AgroAlmacen Pro`).
+            - **Calculadora de Pesaje**, **ampliación de fotos con zoom**, **cierre de sesión visible para el Jefe**, **fotos de solicitudes y guías/facturas**, **control de despachos y firmas**, y **sincronización con Google Drive**.
           files: |
             release-assets/*.apk
             release-assets/*.sha256.txt

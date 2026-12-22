@@ -29,7 +29,7 @@ class UpdateInfo {
 class UpdateService {
   static const String _repoOwner = 'AbelDM';
   static const String _repoName = 'AgroAlmacen-Pro';
-  static const String fallbackVersion = '1.2.1';
+  static const String fallbackVersion = '1.3.1';
   static const MethodChannel _channel =
       MethodChannel('com.agroalmacen.agro_almacen_pro/updater');
 
@@ -43,7 +43,7 @@ class UpdateService {
     return fallbackVersion;
   }
 
-  /// Compara dos versiones semánticas (ej. "1.2.1" vs "1.1.1").
+  /// Compara dos versiones semánticas (ej. "1.3.1" vs "1.2.1").
   /// Retorna >0 si [a] > [b], 0 si iguales, <0 si [a] < [b].
   static int compareVersions(String a, String b) {
     List<int> parse(String v) {
@@ -96,13 +96,18 @@ class UpdateService {
       final assets = (json['assets'] as List?) ?? const [];
       String? apkUrl;
       int? apkSize;
+      // Preferir el APK universal ARM sin x86_64 (compatible con 100% de teléfonos),
+      // o el primero disponible si solo hay uno.
       for (final asset in assets) {
         if (asset is Map<String, dynamic>) {
-          final name = (asset['name'] as String?) ?? '';
-          if (name.toLowerCase().endsWith('.apk')) {
-            apkUrl = asset['browser_download_url'] as String?;
-            apkSize = (asset['size'] as num?)?.toInt();
-            break;
+          final name = ((asset['name'] as String?) ?? '').toLowerCase();
+          if (name.endsWith('.apk')) {
+            final url = asset['browser_download_url'] as String?;
+            final size = (asset['size'] as num?)?.toInt();
+            if (apkUrl == null || !name.contains('arm64')) {
+              apkUrl = url;
+              apkSize = size;
+            }
           }
         }
       }
@@ -170,7 +175,9 @@ class UpdateService {
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Actualización sin pérdida de datos: al abrir el archivo descargado desde tu Administrador de Archivos, Android actualizará la app conservando productos, Kardex, deudas y usuarios.',
+                      '1) Espera a que termine al 100% la descarga.\n'
+                      '2) Ábrelo desde tu Administrador de Archivos (carpeta Download), no desde la notificación del navegador.\n'
+                      '3) Android actualizará conservando todos tus datos.',
                       style: TextStyle(
                         fontSize: 12,
                         color: AppColors.primary,
