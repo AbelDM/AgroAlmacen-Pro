@@ -10,6 +10,7 @@ import '../widgets/product_avatar.dart';
 import 'initial_stock_screen.dart';
 import 'movement_form_screen.dart';
 import 'product_form_screen.dart';
+import 'weight_calculator_screen.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   final int productId;
@@ -85,6 +86,17 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
+  Future<void> _openWeightCalculator() async {
+    if (_product == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => WeightCalculatorScreen(initialProduct: _product),
+      ),
+    );
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final prod = _product;
@@ -100,6 +112,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         appBar: AppBar(
           title: Text(prod?.name ?? 'Detalle del Producto'),
           actions: [
+            if (prod != null)
+              IconButton(
+                tooltip: 'Calculadora de pesaje',
+                icon: const Icon(Icons.calculate_outlined),
+                onPressed: _openWeightCalculator,
+              ),
             if (prod != null && canManageProducts)
               IconButton(
                 tooltip: 'Editar producto',

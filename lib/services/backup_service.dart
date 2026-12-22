@@ -9,9 +9,12 @@ import 'package:share_plus/share_plus.dart';
 import '../database/database_helper.dart';
 
 class BackupService {
-  /// Exporta toda la base de datos a un archivo JSON local y abre la hoja de compartir.
-  static Future<File> exportAndShareBackup() async {
-    final jsonContent = await DatabaseHelper.instance.exportBackupJson();
+  /// Exporta toda la base de datos (y opcionalmente fotos) a un archivo JSON local
+  /// y abre la hoja de compartir (WhatsApp, Google Drive, correo, etc.).
+  static Future<File> exportAndShareBackup({bool includePhotos = true}) async {
+    final jsonContent = await DatabaseHelper.instance.exportBackupJson(
+      includePhotos: includePhotos,
+    );
     final dir = await getApplicationDocumentsDirectory();
     final backupDir = Directory(p.join(dir.path, 'backups'));
     if (!await backupDir.exists()) {

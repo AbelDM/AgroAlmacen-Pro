@@ -1,9 +1,15 @@
+import 'dart:io';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/movement.dart';
 import '../services/auth_service.dart';
+import '../services/image_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/image_viewer_screen.dart';
+import 'guides_control_screen.dart';
 import 'movement_form_screen.dart';
 
 class KardexScreen extends StatefulWidget {
@@ -27,6 +33,11 @@ class _KardexScreenState extends State<KardexScreen> {
   String _typeFilter = 'todos'; // 'todos' | 'ingreso' | 'salida'
   List<KardexMovement> _movements = [];
   bool _loading = true;
+
+  String? get _actorLabel {
+    final u = AuthService.instance.currentUser;
+    return u != null ? '${u.fullName} (${u.role.label})' : null;
+  }
 
   @override
   void initState() {
@@ -76,6 +87,23 @@ class _KardexScreenState extends State<KardexScreen> {
     }
   }
 
+  Future<void> _openGuidesControl() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GuidesControlScreen(
+          onDataChanged: () {
+            _load();
+            widget.onDataChanged();
+          },
+          onOpenDebts: widget.onOpenDebtsTab,
+        ),
+      ),
+    );
+    await _load();
+    widget.onDataChanged();
+  }
+
   Future<void> _confirmDelete(KardexMovement mov) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -119,15 +147,45 @@ class _KardexScreenState extends State<KardexScreen> {
     }
   }
 
+  Future<void> _attachPhoto(KardexMovement m, ImageSource source) async {
+    if (m.id == null) return;
+    try {
+      final path = await ImageService.pickAndSaveDocumentImage(
+        source,
+        prefix: m.isSupplierEntry ? 'guia_prov' : 'solicitud',
+      );
+      if (path != null) {
+        await DatabaseHelper.instance.updateMovementDocumentPhoto(
+          movementId: m.id!,
+          photoPath: path,
+        );
+        await _load();
+        widget.onDataChanged();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo guardar foto: $e')),
+        );
+      }
+    }
+  }
+
   void _showDetails(KardexMovement m) {
     final user = AuthService.instance.currentUser;
     final canDelete = (user?.role.canDeleteMovements ?? false) &&
         (!m.isInitialStock || (user?.role.isSuperAdmin ?? false));
+    final hasPhoto = m.documentPhotoPath != null &&
+        m.documentPhotoPath!.isNotEmpty &&
+        File(m.documentPhotoPath!).existsSync();
+
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -156,6 +214,8 @@ class _KardexScreenState extends State<KardexScreen> {
               _detailRow('Tipo:', m.typeLabel),
               _detailRow('Fecha:', Formatters.dateDisplay(m.date)),
               _detailRow('Nro. Comprobante / Guía:', m.voucherNumber),
+              if (!m.isInitialStock)
+                _detailRow('Documento:', m.documentTypeLabel),
               _detailRow('Proveedor / Solicitante:', m.partnerName),
               if (m.isInitialStock)
                 _detailRow(
@@ -178,6 +238,15 @@ class _KardexScreenState extends State<KardexScreen> {
                   'Faltante (Deuda):',
                   Formatters.qtyWithUnit(m.shortageQty, m.productBaseUnit),
                 ),
+              if (m.isExit)
+                _detailRow('Estado de despacho:', m.dispatchStatusLabel),
+              if (!m.isInitialStock)
+                _detailRow(
+                  'Firma de guía:',
+                  m.isSigned
+                      ? 'Firmada${m.signedBy != null ? ' por ${m.signedBy}' : ''}'
+                      : 'Pendiente de firma',
+                ),
               _detailRow(
                 'Saldo posterior:',
                 Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit),
@@ -188,6 +257,105 @@ class _KardexScreenState extends State<KardexScreen> {
                 _detailRow('Registrado por:', m.createdByUser!),
               if (m.notes != null && m.notes!.isNotEmpty)
                 _detailRow('Observaciones:', m.notes!),
+
+              // Foto adjunta ampliable
+              if (hasPhoto) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Foto del documento (toque para ampliar):',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    ImageViewerScreen.show(
+                      context,
+                      imagePath: m.documentPhotoPath!,
+                      title: '${m.documentTypeLabel} • ${m.voucherNumber}',
+                      subtitle: '${m.productName} • ${Formatters.dateDisplay(m.date)}',
+                    );
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.file(
+                      File(m.documentPhotoPath!),
+                      width: double.infinity,
+                      height: 170,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+              ],
+
+              // Acciones operativas rápidas sobre guía/despacho
+              if (!m.isInitialStock && m.id != null) ...[
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await DatabaseHelper.instance.updateMovementSignature(
+                          movementId: m.id!,
+                          isSigned: !m.isSigned,
+                          actorLabel: _actorLabel,
+                        );
+                        await _load();
+                        widget.onDataChanged();
+                      },
+                      icon: Icon(
+                        m.isSigned ? Icons.check_circle_rounded : Icons.draw_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        m.isSigned ? 'Quitar firma' : 'Marcar como firmada',
+                      ),
+                    ),
+                    if (m.isExit && !m.isDispatchWithDebt)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          final next = m.isDispatchedSuccessfully
+                              ? 'pendiente'
+                              : 'despachado';
+                          await DatabaseHelper.instance.updateMovementDispatchStatus(
+                            movementId: m.id!,
+                            status: next,
+                            actorLabel: _actorLabel,
+                          );
+                          await _load();
+                          widget.onDataChanged();
+                        },
+                        icon: Icon(
+                          m.isDispatchedSuccessfully
+                              ? Icons.verified_rounded
+                              : Icons.local_shipping_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          m.isDispatchedSuccessfully
+                              ? 'Despachado ✓'
+                              : 'Marcar despachado',
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _attachPhoto(m, ImageSource.camera);
+                      },
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                      label: Text(hasPhoto ? 'Cambiar foto' : 'Tomar foto'),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -226,34 +394,46 @@ class _KardexScreenState extends State<KardexScreen> {
 
     return Column(
       children: [
-        if (canRegister)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => _openForm('ingreso'),
-                    icon: const Icon(Icons.add_rounded),
-                    label: const Text('+ Ingreso'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFB71C1C),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(
+            children: [
+              if (canRegister) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () => _openForm('ingreso'),
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('+ Ingreso'),
+                      ),
                     ),
-                    onPressed: () => _openForm('salida'),
-                    icon: const Icon(Icons.remove_rounded),
-                    label: const Text('- Salida'),
-                  ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFB71C1C),
+                        ),
+                        onPressed: () => _openForm('salida'),
+                        icon: const Icon(Icons.remove_rounded),
+                        label: const Text('- Salida'),
+                      ),
+                    ),
+                  ],
                 ),
+                const SizedBox(height: 8),
               ],
-            ),
-          )
-        else
-          const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _openGuidesControl,
+                  icon: const Icon(Icons.fact_check_outlined, size: 18),
+                  label: const Text('Control de Guías, Firmas y Estado de Despachos'),
+                ),
+              ),
+            ],
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(
@@ -313,8 +493,13 @@ class _KardexScreenState extends State<KardexScreen> {
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
                         itemBuilder: (_, i) {
                           final m = _movements[i];
-                          final accent =
-                              m.isEntry ? AppColors.primary : AppColors.danger;
+                          final accent = m.isInitialStock
+                              ? AppColors.info
+                              : (m.isEntry ? AppColors.primary : AppColors.danger);
+                          final hasPhoto = m.documentPhotoPath != null &&
+                              m.documentPhotoPath!.isNotEmpty &&
+                              File(m.documentPhotoPath!).existsSync();
+
                           return Card(
                             child: InkWell(
                               borderRadius: BorderRadius.circular(16),
@@ -383,6 +568,48 @@ class _KardexScreenState extends State<KardexScreen> {
                                         color: AppColors.textSecondary,
                                       ),
                                     ),
+                                    if (!m.isInitialStock) ...[
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: [
+                                          _chip(
+                                            m.isSigned ? 'Firmada ✓' : 'Sin firmar',
+                                            m.isSigned
+                                                ? AppColors.primary
+                                                : AppColors.warning,
+                                            m.isSigned
+                                                ? AppColors.primaryContainer
+                                                : AppColors.warningContainer,
+                                          ),
+                                          if (m.isExit)
+                                            _chip(
+                                              m.isDispatchWithDebt
+                                                  ? 'Con deuda'
+                                                  : (m.isDispatchedSuccessfully
+                                                      ? 'Despachado ✓'
+                                                      : 'Por despachar'),
+                                              m.isDispatchWithDebt
+                                                  ? AppColors.danger
+                                                  : (m.isDispatchedSuccessfully
+                                                      ? AppColors.primary
+                                                      : AppColors.info),
+                                              m.isDispatchWithDebt
+                                                  ? AppColors.dangerContainer
+                                                  : (m.isDispatchedSuccessfully
+                                                      ? AppColors.primaryContainer
+                                                      : AppColors.infoContainer),
+                                            ),
+                                          if (hasPhoto)
+                                            _chip(
+                                              '📷 Foto',
+                                              AppColors.info,
+                                              AppColors.infoContainer,
+                                            ),
+                                        ],
+                                      ),
+                                    ],
                                     if (m.hadShortage)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 4),
@@ -405,6 +632,24 @@ class _KardexScreenState extends State<KardexScreen> {
                     ),
         ),
       ],
+    );
+  }
+
+  Widget _chip(String text, Color fg, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
     );
   }
 }

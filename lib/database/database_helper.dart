@@ -7,6 +7,7 @@ import '../models/debt.dart';
 import '../models/master_models.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
+import '../services/image_service.dart';
 import '../services/unit_converter.dart';
 import '../theme/app_theme.dart';
 import 'seed_data.dart';
@@ -24,7 +25,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -60,6 +61,9 @@ class DatabaseHelper {
           if (oldVersion < 3) {
             await _migrateV2ToV3(db);
           }
+          if (oldVersion < 4) {
+            await _migrateV3ToV4(db);
+          }
         },
       ),
     );
@@ -82,6 +86,59 @@ class DatabaseHelper {
     if (!colNames.contains('initial_stock_by')) {
       await db.execute('ALTER TABLE products ADD COLUMN initial_stock_by TEXT');
     }
+  }
+
+  Future<void> _createSettingsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      )
+    ''');
+  }
+
+  Future<void> _migrateV3ToV4(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(movements)');
+    final colNames = cols.map((c) => c['name'] as String).toSet();
+
+    if (!colNames.contains('document_photo_path')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN document_photo_path TEXT');
+    }
+    if (!colNames.contains('document_type')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN document_type TEXT');
+    }
+    if (!colNames.contains('dispatch_status')) {
+      await db.execute(
+        "ALTER TABLE movements ADD COLUMN dispatch_status TEXT NOT NULL DEFAULT 'despachado'",
+      );
+    }
+    if (!colNames.contains('dispatched_at')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN dispatched_at TEXT');
+    }
+    if (!colNames.contains('dispatched_by')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN dispatched_by TEXT');
+    }
+    if (!colNames.contains('is_signed')) {
+      await db.execute(
+        'ALTER TABLE movements ADD COLUMN is_signed INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!colNames.contains('signed_at')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN signed_at TEXT');
+    }
+    if (!colNames.contains('signed_by')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN signed_by TEXT');
+    }
+
+    // Marcar salidas existentes con deudas activas como 'con_deuda'
+    await db.execute('''
+      UPDATE movements
+      SET dispatch_status = 'con_deuda'
+      WHERE movement_type = 'salida'
+        AND debt_id IN (SELECT id FROM debts WHERE status != 'saldado')
+    ''');
+
+    await _createSettingsTable(db);
   }
 
   Future<void> _createUsersAndSessionTables(Database db) async {
@@ -175,6 +232,14 @@ class DatabaseHelper {
         debt_id INTEGER,
         created_by_user TEXT,
         created_at TEXT NOT NULL,
+        document_photo_path TEXT,
+        document_type TEXT,
+        dispatch_status TEXT NOT NULL DEFAULT 'despachado',
+        dispatched_at TEXT,
+        dispatched_by TEXT,
+        is_signed INTEGER NOT NULL DEFAULT 0,
+        signed_at TEXT,
+        signed_by TEXT,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
       )
     ''');
@@ -225,6 +290,7 @@ class DatabaseHelper {
     ''');
 
     await _createUsersAndSessionTables(db);
+    await _createSettingsTable(db);
 
     await db.execute('CREATE INDEX idx_movements_product_date ON movements(product_id, date, id)');
     await db.execute('CREATE INDEX idx_movements_date ON movements(date)');
@@ -471,6 +537,9 @@ class DatabaseHelper {
     required String originDestination,
     String? notes,
     String? createdByUser,
+    String? documentPhotoPath,
+    String? documentType,
+    bool isSigned = false,
   }) async {
     if (packagesCount <= 0) {
       throw ArgumentError('La cantidad de ingreso debe ser mayor a cero.');
@@ -478,6 +547,8 @@ class DatabaseHelper {
 
     final db = await database;
     final now = DateTime.now().toIso8601String();
+    final cleanActor =
+        createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
 
     return db.transaction((txn) async {
       final prodRows = await txn.query(
@@ -515,8 +586,18 @@ class DatabaseHelper {
         'origin_destination': originDestination.trim(),
         'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
         'debt_id': null,
-        'created_by_user': createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim(),
+        'created_by_user': cleanActor,
         'created_at': now,
+        'document_photo_path': documentPhotoPath?.trim().isEmpty == true
+            ? null
+            : documentPhotoPath?.trim(),
+        'document_type': documentType ?? 'guia_proveedor',
+        'dispatch_status': 'recibido',
+        'dispatched_at': null,
+        'dispatched_by': null,
+        'is_signed': isSigned ? 1 : 0,
+        'signed_at': isSigned ? now : null,
+        'signed_by': isSigned ? cleanActor : null,
       });
 
       await _recalculateProductKardex(txn, productId, now);
@@ -557,6 +638,10 @@ class DatabaseHelper {
     String? notes,
     String? createdByUser,
     bool allowPartialAndDebt = true,
+    String? documentPhotoPath,
+    String? documentType,
+    bool isSigned = false,
+    bool markDispatched = true,
   }) async {
     if (inputQuantity <= 0) {
       throw ArgumentError('La cantidad de salida debe ser mayor a cero.');
@@ -564,6 +649,8 @@ class DatabaseHelper {
 
     final db = await database;
     final now = DateTime.now().toIso8601String();
+    final cleanActor =
+        createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
 
     return db.transaction((txn) async {
       final prodRows = await txn.query(
@@ -607,6 +694,9 @@ class DatabaseHelper {
       }
 
       final newBalance = UnitConverter.roundQty(available - dispatchedBase);
+      final initialDispatchStatus = isShortage
+          ? 'con_deuda'
+          : (markDispatched ? 'despachado' : 'pendiente');
 
       final movId = await txn.insert('movements', {
         'product_id': productId,
@@ -625,8 +715,18 @@ class DatabaseHelper {
         'origin_destination': originDestination.trim(),
         'notes': finalNotes,
         'debt_id': null,
-        'created_by_user': createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim(),
+        'created_by_user': cleanActor,
         'created_at': now,
+        'document_photo_path': documentPhotoPath?.trim().isEmpty == true
+            ? null
+            : documentPhotoPath?.trim(),
+        'document_type': documentType ?? 'solicitud_despacho',
+        'dispatch_status': initialDispatchStatus,
+        'dispatched_at': initialDispatchStatus == 'despachado' ? now : null,
+        'dispatched_by': initialDispatchStatus == 'despachado' ? cleanActor : null,
+        'is_signed': isSigned ? 1 : 0,
+        'signed_at': isSigned ? now : null,
+        'signed_by': isSigned ? cleanActor : null,
       });
 
       WarehouseDebt? createdDebt;
@@ -694,6 +794,8 @@ class DatabaseHelper {
 
     final db = await database;
     final now = DateTime.now().toIso8601String();
+    final cleanActor =
+        createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
 
     return db.transaction((txn) async {
       final debtRows = await txn.query(
@@ -765,8 +867,16 @@ class DatabaseHelper {
         'origin_destination': debt.destinationName,
         'notes': finalNote,
         'debt_id': debtId,
-        'created_by_user': createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim(),
+        'created_by_user': cleanActor,
         'created_at': now,
+        'document_photo_path': null,
+        'document_type': 'solicitud_despacho',
+        'dispatch_status': 'despachado',
+        'dispatched_at': now,
+        'dispatched_by': cleanActor,
+        'is_signed': 0,
+        'signed_at': null,
+        'signed_by': null,
       });
 
       await txn.update(
@@ -779,6 +889,20 @@ class DatabaseHelper {
         where: 'id = ?',
         whereArgs: [debtId],
       );
+
+      // Si la deuda quedó completamente saldada, actualizar el estado de despacho de la salida original
+      if (newStatus == 'saldado' && debt.sourceMovementId != null) {
+        await txn.update(
+          'movements',
+          {
+            'dispatch_status': 'despachado',
+            'dispatched_at': now,
+            'dispatched_by': cleanActor,
+          },
+          where: 'id = ?',
+          whereArgs: [debt.sourceMovementId],
+        );
+      }
 
       await _recalculateProductKardex(txn, debt.productId, now);
 
@@ -887,9 +1011,12 @@ class DatabaseHelper {
              p.name AS product_name,
              p.category AS product_category,
              p.presentation AS product_presentation,
-             p.base_unit AS product_base_unit
+             p.base_unit AS product_base_unit,
+             COALESCE(d.remaining_qty, 0) AS linked_debt_remaining_qty,
+             d.status AS linked_debt_status
       FROM movements m
       JOIN products p ON p.id = m.product_id
+      LEFT JOIN debts d ON d.id = m.debt_id
       WHERE m.id = ?
       LIMIT 1
     ''', [id]);
@@ -899,6 +1026,7 @@ class DatabaseHelper {
   Future<List<KardexMovement>> getMovements({
     int? productId,
     String? movementType,
+    bool includeInitialStockInEntries = true,
     String? startDate,
     String? endDate,
     String? category,
@@ -906,6 +1034,9 @@ class DatabaseHelper {
     String? locationName,
     String? partnerName,
     String? searchQuery,
+    bool? isSignedFilter,
+    String? dispatchStatusFilter,
+    bool onlyWithPhoto = false,
     int? limit,
     bool ascending = false,
   }) async {
@@ -918,7 +1049,7 @@ class DatabaseHelper {
       args.add(productId);
     }
     if (movementType != null && movementType.isNotEmpty) {
-      if (movementType == 'ingreso') {
+      if (movementType == 'ingreso' && includeInitialStockInEntries) {
         whereParts.add("m.movement_type IN ('ingreso', 'stock_inicial')");
       } else {
         whereParts.add('m.movement_type = ?');
@@ -953,6 +1084,25 @@ class DatabaseHelper {
       whereParts.add('m.partner_name = ?');
       args.add(partnerName);
     }
+    if (isSignedFilter != null) {
+      whereParts.add('m.is_signed = ?');
+      args.add(isSignedFilter ? 1 : 0);
+    }
+    if (dispatchStatusFilter != null && dispatchStatusFilter.isNotEmpty) {
+      if (dispatchStatusFilter == 'con_deuda') {
+        whereParts.add(
+          "(m.dispatch_status = 'con_deuda' OR (d.id IS NOT NULL AND d.status != 'saldado'))",
+        );
+      } else {
+        whereParts.add('m.dispatch_status = ?');
+        args.add(dispatchStatusFilter);
+      }
+    }
+    if (onlyWithPhoto) {
+      whereParts.add(
+        "m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != ''",
+      );
+    }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final q = '%${searchQuery.trim().toLowerCase()}%';
       whereParts.add(
@@ -971,15 +1121,147 @@ class DatabaseHelper {
              p.name AS product_name,
              p.category AS product_category,
              p.presentation AS product_presentation,
-             p.base_unit AS product_base_unit
+             p.base_unit AS product_base_unit,
+             COALESCE(d.remaining_qty, 0) AS linked_debt_remaining_qty,
+             d.status AS linked_debt_status
       FROM movements m
       JOIN products p ON p.id = m.product_id
+      LEFT JOIN debts d ON d.id = m.debt_id
       $whereClause
       ORDER BY m.date $orderDir, m.id $orderDir
       $limitClause
     ''', args);
 
     return rows.map(KardexMovement.fromMap).toList();
+  }
+
+  // ===========================================================================
+  // CONTROL DE GUÍAS, FIRMAS, FOTOS DE DOCUMENTOS Y ESTADO DE DESPACHO
+  // ===========================================================================
+
+  /// Marca o desmarca si el almacenero ya firmó una guía o documento de solicitud.
+  Future<void> updateMovementSignature({
+    required int movementId,
+    required bool isSigned,
+    String? actorLabel,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      'movements',
+      {
+        'is_signed': isSigned ? 1 : 0,
+        'signed_at': isSigned ? now : null,
+        'signed_by': isSigned ? actorLabel : null,
+      },
+      where: 'id = ?',
+      whereArgs: [movementId],
+    );
+  }
+
+  /// Actualiza el estado de despacho de una salida ('despachado' | 'pendiente').
+  /// No permite marcar como despachado si la salida tiene una deuda abierta sin saldar.
+  Future<void> updateMovementDispatchStatus({
+    required int movementId,
+    required String status,
+    String? actorLabel,
+  }) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT m.movement_type, m.debt_id, d.status AS debt_status, d.remaining_qty
+      FROM movements m
+      LEFT JOIN debts d ON d.id = m.debt_id
+      WHERE m.id = ?
+      LIMIT 1
+    ''', [movementId]);
+    if (rows.isEmpty) {
+      throw StateError('Movimiento no encontrado.');
+    }
+    final row = rows.first;
+    if (row['movement_type'] != 'salida') {
+      throw StateError('El estado de despacho solo aplica a salidas.');
+    }
+    final debtStatus = row['debt_status'] as String?;
+    final debtRemaining = ((row['remaining_qty'] as num?) ?? 0).toDouble();
+    if (status == 'despachado' &&
+        debtStatus != null &&
+        debtStatus != 'saldado' &&
+        debtRemaining > 1e-6) {
+      throw StateError(
+        'Esta salida tiene una deuda pendiente por saldar. Regularice primero en la pestaña Deudas.',
+      );
+    }
+
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      'movements',
+      {
+        'dispatch_status': status,
+        'dispatched_at': status == 'despachado' ? now : null,
+        'dispatched_by': status == 'despachado' ? actorLabel : null,
+      },
+      where: 'id = ?',
+      whereArgs: [movementId],
+    );
+  }
+
+  /// Adjunta o reemplaza la foto de la guía/factura o documento de solicitud.
+  Future<void> updateMovementDocumentPhoto({
+    required int movementId,
+    String? photoPath,
+    String? documentType,
+  }) async {
+    final db = await database;
+    final values = <String, Object?>{
+      'document_photo_path':
+          (photoPath == null || photoPath.trim().isEmpty) ? null : photoPath.trim(),
+    };
+    if (documentType != null && documentType.trim().isNotEmpty) {
+      values['document_type'] = documentType.trim();
+    }
+    await db.update(
+      'movements',
+      values,
+      where: 'id = ?',
+      whereArgs: [movementId],
+    );
+  }
+
+  /// Resumen rápido de guías recibidas, firmadas, salidas despachadas y con deuda.
+  Future<GuidesSummary> getGuidesSummary() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT
+        SUM(CASE WHEN m.movement_type = 'ingreso' THEN 1 ELSE 0 END) AS total_received,
+        SUM(CASE WHEN m.movement_type = 'ingreso' AND m.is_signed = 1 THEN 1 ELSE 0 END) AS signed_received,
+        SUM(CASE WHEN m.movement_type = 'ingreso' AND m.is_signed = 0 THEN 1 ELSE 0 END) AS unsigned_received,
+        SUM(CASE WHEN m.movement_type = 'salida' THEN 1 ELSE 0 END) AS total_exits,
+        SUM(CASE WHEN m.movement_type = 'salida'
+                  AND m.dispatch_status = 'despachado'
+                  AND (d.id IS NULL OR d.status = 'saldado') THEN 1 ELSE 0 END) AS dispatched_exits,
+        SUM(CASE WHEN m.movement_type = 'salida'
+                  AND m.dispatch_status = 'pendiente'
+                  AND (d.id IS NULL OR d.status = 'saldado') THEN 1 ELSE 0 END) AS pending_exits,
+        SUM(CASE WHEN m.movement_type = 'salida'
+                  AND (m.dispatch_status = 'con_deuda' OR (d.id IS NOT NULL AND d.status != 'saldado')) THEN 1 ELSE 0 END) AS debt_exits,
+        SUM(CASE WHEN m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != '' THEN 1 ELSE 0 END) AS with_photo
+      FROM movements m
+      LEFT JOIN debts d ON d.id = m.debt_id
+      WHERE m.movement_type IN ('ingreso', 'salida')
+    ''');
+    final r = rows.first;
+    int readInt(String k) => (r[k] as num?)?.toInt() ?? 0;
+
+    return GuidesSummary(
+      totalReceivedGuides: readInt('total_received'),
+      signedReceivedGuides: readInt('signed_received'),
+      unsignedReceivedGuides: readInt('unsigned_received'),
+      totalExitRequests: readInt('total_exits'),
+      dispatchedExits: readInt('dispatched_exits'),
+      pendingDispatchExits: readInt('pending_exits'),
+      exitsWithDebt: readInt('debt_exits'),
+      totalDocumentsWithPhoto: readInt('with_photo'),
+    );
   }
 
   // ===========================================================================
@@ -1091,6 +1373,7 @@ class DatabaseHelper {
       FROM debts
       WHERE status != 'saldado'
     ''');
+    final guides = await getGuidesSummary();
 
     return DashboardSummary(
       totalProducts: totalProducts,
@@ -1099,6 +1382,9 @@ class DatabaseHelper {
       activeDebtCount: (debtRows.first['cnt'] as num?)?.toInt() ?? 0,
       activeDebtKg: ((debtRows.first['total_kg'] as num?) ?? 0).toDouble(),
       activeDebtLiters: ((debtRows.first['total_l'] as num?) ?? 0).toDouble(),
+      receivedGuidesCount: guides.totalReceivedGuides,
+      unsignedGuidesCount: guides.unsignedReceivedGuides,
+      pendingDispatchCount: guides.pendingDispatchExits,
     );
   }
 
@@ -1481,22 +1767,85 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
-  // COPIA DE SEGURIDAD LOCAL (EXPORTAR / IMPORTAR JSON ATÓMICO)
+  // CONFIGURACIÓN LOCAL (APP SETTINGS — EJ. GOOGLE DRIVE SYNC)
   // ===========================================================================
 
-  Future<String> exportBackupJson() async {
+  Future<String?> getSetting(String key) async {
     final db = await database;
+    final rows = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String?;
+  }
+
+  Future<void> setSetting(String key, String? value) async {
+    final db = await database;
+    if (value == null) {
+      await db.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+      return;
+    }
+    await db.insert(
+      'app_settings',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  // ===========================================================================
+  // COPIA DE SEGURIDAD LOCAL Y SINCRONIZACIÓN GOOGLE DRIVE (JSON ATÓMICO)
+  // ===========================================================================
+
+  Future<String> exportBackupJson({bool includePhotos = false}) async {
+    final db = await database;
+    final products = await db.query('products', orderBy: 'id ASC');
+    final movements = await db.query('movements', orderBy: 'id ASC');
+
+    final Map<String, Map<String, String>> embeddedPhotos = {};
+    if (includePhotos) {
+      for (final row in products) {
+        final photoPath = row['photo_path'] as String?;
+        if (photoPath != null && photoPath.isNotEmpty) {
+          final b64 = await ImageService.encodeImageToBase64(photoPath);
+          if (b64 != null) {
+            embeddedPhotos[photoPath] = {
+              'folder': 'product_photos',
+              'name': p.basename(photoPath),
+              'data': b64,
+            };
+          }
+        }
+      }
+      for (final row in movements) {
+        final docPath = row['document_photo_path'] as String?;
+        if (docPath != null && docPath.isNotEmpty) {
+          final b64 = await ImageService.encodeImageToBase64(docPath);
+          if (b64 != null) {
+            embeddedPhotos[docPath] = {
+              'folder': 'document_photos',
+              'name': p.basename(docPath),
+              'data': b64,
+            };
+          }
+        }
+      }
+    }
+
     final payload = {
       'app': 'AgroAlmacenPro',
       'schema_version': _dbVersion,
       'exported_at': DateTime.now().toIso8601String(),
       'users': await db.query('users', orderBy: 'id ASC'),
-      'products': await db.query('products', orderBy: 'id ASC'),
-      'movements': await db.query('movements', orderBy: 'id ASC'),
+      'products': products,
+      'movements': movements,
       'debts': await db.query('debts', orderBy: 'id ASC'),
       'partners': await db.query('partners', orderBy: 'id ASC'),
       'crops': await db.query('crops', orderBy: 'id ASC'),
       'locations': await db.query('locations', orderBy: 'id ASC'),
+      if (embeddedPhotos.isNotEmpty) 'photos': embeddedPhotos,
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -1509,6 +1858,30 @@ class DatabaseHelper {
       throw const FormatException(
         'Archivo de respaldo inválido. Seleccione un backup generado por AgroAlmacén Pro.',
       );
+    }
+
+    // Restaurar fotos embebidas (si existen) y mapear rutas antiguas -> nuevas rutas locales
+    final Map<String, String> remappedPaths = {};
+    final rawPhotos = decoded['photos'];
+    if (rawPhotos is Map<String, dynamic>) {
+      for (final entry in rawPhotos.entries) {
+        final info = entry.value;
+        if (info is Map<String, dynamic>) {
+          final b64 = info['data'] as String?;
+          final folder = (info['folder'] as String?) ?? 'product_photos';
+          final name = (info['name'] as String?) ?? p.basename(entry.key);
+          if (b64 != null && b64.isNotEmpty) {
+            final restored = await ImageService.restoreImageFromBase64(
+              base64Data: b64,
+              subFolder: folder,
+              fileName: name,
+            );
+            if (restored != null) {
+              remappedPaths[entry.key] = restored;
+            }
+          }
+        }
+      }
     }
 
     final db = await database;
@@ -1525,11 +1898,30 @@ class DatabaseHelper {
         await txn.delete('users');
       }
 
-      Future<void> insertRows(String table, dynamic list) async {
+      Future<void> insertRows(
+        String table,
+        dynamic list, {
+        String? photoColumn,
+      }) async {
         if (list is! List) return;
+        final colInfo = await txn.rawQuery('PRAGMA table_info($table)');
+        final allowedCols = colInfo.map((c) => c['name'] as String).toSet();
+
         for (final item in list) {
           if (item is Map<String, dynamic>) {
-            await txn.insert(table, item);
+            final filtered = <String, Object?>{};
+            for (final kv in item.entries) {
+              if (allowedCols.contains(kv.key)) {
+                filtered[kv.key] = kv.value;
+              }
+            }
+            if (photoColumn != null && filtered[photoColumn] is String) {
+              final oldPath = filtered[photoColumn] as String;
+              if (remappedPaths.containsKey(oldPath)) {
+                filtered[photoColumn] = remappedPaths[oldPath];
+              }
+            }
+            await txn.insert(table, filtered);
           }
         }
       }
@@ -1537,8 +1929,12 @@ class DatabaseHelper {
       if (decoded['users'] is List && (decoded['users'] as List).isNotEmpty) {
         await insertRows('users', decoded['users']);
       }
-      await insertRows('products', decoded['products']);
-      await insertRows('movements', decoded['movements']);
+      await insertRows('products', decoded['products'], photoColumn: 'photo_path');
+      await insertRows(
+        'movements',
+        decoded['movements'],
+        photoColumn: 'document_photo_path',
+      );
       await insertRows('debts', decoded['debts']);
       await insertRows('partners', decoded['partners']);
       await insertRows('crops', decoded['crops']);

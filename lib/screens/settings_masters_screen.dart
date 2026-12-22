@@ -4,13 +4,19 @@ import '../database/database_helper.dart';
 import '../models/master_models.dart';
 import '../services/auth_service.dart';
 import '../services/backup_service.dart';
+import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 
 class SettingsMastersScreen extends StatefulWidget {
   final VoidCallback onDataChanged;
+  final int initialTabIndex;
 
-  const SettingsMastersScreen({super.key, required this.onDataChanged});
+  const SettingsMastersScreen({
+    super.key,
+    required this.onDataChanged,
+    this.initialTabIndex = 0,
+  });
 
   @override
   State<SettingsMastersScreen> createState() => _SettingsMastersScreenState();
@@ -22,13 +28,18 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
   List<Partner> _partners = [];
   List<CropItem> _crops = [];
   List<FarmLocation> _locations = [];
+  DriveSyncStatus _driveStatus = const DriveSyncStatus();
   bool _loading = true;
   bool _backupBusy = false;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(
+      length: 4,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 3),
+    );
     _loadAll();
   }
 
@@ -43,11 +54,13 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
     final partners = await DatabaseHelper.instance.getPartners();
     final crops = await DatabaseHelper.instance.getCrops();
     final locations = await DatabaseHelper.instance.getLocations();
+    final driveStatus = await DriveSyncService.getStatus();
     if (mounted) {
       setState(() {
         _partners = partners;
         _crops = crops;
         _locations = locations;
+        _driveStatus = driveStatus;
         _loading = false;
       });
     }
@@ -176,10 +189,100 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
     }
   }
 
+  Future<void> _syncToDrive({bool forceNewFile = false}) async {
+    setState(() => _backupBusy = true);
+    try {
+      final res = forceNewFile
+          ? await DriveSyncService.saveNewAndLinkToDrive(
+              includePhotos: _driveStatus.includePhotos,
+            )
+          : await DriveSyncService.syncNow(
+              includePhotos: _driveStatus.includePhotos,
+            );
+      final updatedStatus = await DriveSyncService.getStatus();
+      if (mounted) {
+        setState(() => _driveStatus = updatedStatus);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor:
+                res.completed ? AppColors.primary : AppColors.textSecondary,
+            content: Text(res.message),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.danger,
+            content: Text('Error al sincronizar con Google Drive: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _restoreFromDrive({bool useLinked = false}) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restaurar desde Google Drive'),
+        content: const Text(
+          'Esta acción reemplazará los productos, movimientos, deudas, fotos y maestros locales con la copia seleccionada de Google Drive. ¿Desea continuar?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.warning),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sí, restaurar'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() => _backupBusy = true);
+    try {
+      final res = await DriveSyncService.restoreFromDrive(
+        useLinkedUri: useLinked,
+      );
+      if (res.completed && mounted) {
+        await _loadAll();
+        widget.onDataChanged();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.primary,
+            content: Text(res.message),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.danger,
+            content: Text('Error al restaurar desde Drive: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
   Future<void> _exportBackup() async {
     setState(() => _backupBusy = true);
     try {
-      final file = await BackupService.exportAndShareBackup();
+      final file = await BackupService.exportAndShareBackup(
+        includePhotos: _driveStatus.includePhotos,
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Respaldo creado: ${file.path.split('/').last}')),
@@ -247,11 +350,25 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
     }
   }
 
+  Future<void> _logout() async {
+    await AuthService.instance.logout();
+    if (mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ajustes y Maestros'),
+        title: const Text('Ajustes, Maestros y Drive'),
+        actions: [
+          IconButton(
+            tooltip: 'Cerrar sesión',
+            icon: const Icon(Icons.logout_rounded),
+            onPressed: _logout,
+          ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
@@ -262,7 +379,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
             Tab(icon: Icon(Icons.people_outline), text: 'Solicitantes'),
             Tab(icon: Icon(Icons.grass_rounded), text: 'Cultivos'),
             Tab(icon: Icon(Icons.location_on_outlined), text: 'Fundos'),
-            Tab(icon: Icon(Icons.backup_outlined), text: 'Respaldo'),
+            Tab(icon: Icon(Icons.cloud_sync_outlined), text: 'Google Drive'),
           ],
         ),
       ),
@@ -449,9 +566,199 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
   }
 
   Widget _buildBackupTab() {
+    final canRestore =
+        AuthService.instance.currentUser?.role.canRestoreBackup ?? false;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        // Tarjeta dedicada de Sincronización con Google Drive
+        Card(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: AppColors.info.withValues(alpha: 0.4)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.infoContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.add_to_drive_rounded,
+                        color: AppColors.info,
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Sincronizar con Google Drive',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            'Usa la cuenta de Google Drive de su teléfono',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            _driveStatus.isLinked
+                                ? Icons.cloud_done_rounded
+                                : Icons.cloud_queue_rounded,
+                            size: 18,
+                            color: _driveStatus.isLinked
+                                ? AppColors.primary
+                                : AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _driveStatus.isLinked
+                                  ? 'Archivo vinculado: ${_driveStatus.linkedFileName}'
+                                  : 'Aún no hay archivo vinculado en Google Drive',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Última sincronización: ${_driveStatus.lastSyncDisplay}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _driveStatus.includePhotos,
+                  onChanged: _backupBusy
+                      ? null
+                      : (v) async {
+                          await DriveSyncService.setIncludePhotos(v);
+                          final s = await DriveSyncService.getStatus();
+                          if (mounted) setState(() => _driveStatus = s);
+                        },
+                  title: const Text(
+                    'Incluir fotos de productos y guías',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Respalda también las fotos tomadas en almacén dentro del archivo de Drive.',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.info,
+                    ),
+                    onPressed: _backupBusy ? null : () => _syncToDrive(),
+                    icon: const Icon(Icons.cloud_sync_rounded),
+                    label: Text(
+                      _driveStatus.isLinked
+                          ? 'Sincronizar ahora con Google Drive'
+                          : 'Vincular y Guardar en Google Drive',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _backupBusy
+                        ? null
+                        : () => _syncToDrive(forceNewFile: true),
+                    icon: const Icon(Icons.create_new_folder_outlined),
+                    label: const Text('Guardar nueva copia en Google Drive'),
+                  ),
+                ),
+                if (canRestore) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _backupBusy
+                          ? null
+                          : () => _restoreFromDrive(
+                                useLinked: _driveStatus.isLinked,
+                              ),
+                      icon: const Icon(Icons.cloud_download_outlined),
+                      label: const Text('Restaurar datos desde Google Drive'),
+                    ),
+                  ),
+                ],
+                if (_driveStatus.isLinked) ...[
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _backupBusy
+                          ? null
+                          : () async {
+                              await DriveSyncService.unlinkDrive();
+                              final s = await DriveSyncService.getStatus();
+                              if (mounted) setState(() => _driveStatus = s);
+                            },
+                      icon: const Icon(Icons.link_off_rounded, size: 16),
+                      label: const Text('Desvincular archivo'),
+                    ),
+                  ),
+                ],
+                if (_backupBusy) ...[
+                  const SizedBox(height: 12),
+                  const LinearProgressIndicator(),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Copia local / Compartir por WhatsApp o Correo
         Card(
           child: Padding(
             padding: const EdgeInsets.all(18),
@@ -460,38 +767,38 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
               children: [
                 Row(
                   children: const [
-                    Icon(Icons.shield_outlined, color: AppColors.primary, size: 28),
+                    Icon(Icons.shield_outlined, color: AppColors.primary, size: 26),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Copia de Seguridad Local',
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        'Respaldo Local y Compartir',
+                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 const Text(
-                  'AgroAlmacén Pro trabaja 100% sin internet y guarda todos los datos en su teléfono. Exporte periódicamente una copia de seguridad y guárdela en WhatsApp, Google Drive o su correo para nunca perder su Kardex.',
+                  'También puede exportar un archivo .json para enviarlo por WhatsApp, correo o restaurarlo manualmente.',
                   style: TextStyle(color: AppColors.textSecondary, height: 1.4),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     onPressed: _backupBusy ? null : _exportBackup,
-                    icon: const Icon(Icons.cloud_upload_outlined),
+                    icon: const Icon(Icons.share_outlined),
                     label: const Text('Exportar y Compartir Respaldo (.json)'),
                   ),
                 ),
-                const SizedBox(height: 12),
-                if (AuthService.instance.currentUser?.role.canRestoreBackup ?? false)
+                const SizedBox(height: 10),
+                if (canRestore)
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
                       onPressed: _backupBusy ? null : _importBackup,
                       icon: const Icon(Icons.restore_rounded),
-                      label: const Text('Importar / Restaurar Respaldo'),
+                      label: const Text('Importar / Restaurar desde archivo local'),
                     ),
                   )
                 else
@@ -515,15 +822,13 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                       ],
                     ),
                   ),
-                if (_backupBusy) ...[
-                  const SizedBox(height: 16),
-                  const LinearProgressIndicator(),
-                ],
               ],
             ),
           ),
         ),
         const SizedBox(height: 16),
+
+        // Acerca de + Actualizar + Cerrar Sesión
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -536,7 +841,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.2.1 • Offline-First SQLite\nGestión de Kardex agrícola con stock inicial único por peso total, cálculo de sacos y sobrantes, control de 3 roles, deudas, reportes PDF / Excel y actualización directa sin pérdida de datos.',
+                  'Versión 1.3.0 • Offline-First SQLite + Google Drive\nGestión de Kardex agrícola con calculadora de pesaje, fotos ampliables de productos y guías/solicitudes, control de firmas y despachos, deudas, reportes PDF / Excel y sincronización con Google Drive.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),
@@ -561,6 +866,19 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                     },
                     icon: const Icon(Icons.system_update_rounded),
                     label: const Text('Buscar actualizaciones'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      side: const BorderSide(color: AppColors.danger),
+                    ),
+                    onPressed: _logout,
+                    icon: const Icon(Icons.logout_rounded),
+                    label: const Text('Cerrar sesión / Cambiar de usuario'),
                   ),
                 ),
               ],

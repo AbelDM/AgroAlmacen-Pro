@@ -8,6 +8,7 @@ import '../models/product.dart';
 import '../services/image_service.dart';
 import '../services/unit_converter.dart';
 import '../theme/app_theme.dart';
+import '../widgets/image_viewer_screen.dart';
 
 class ProductFormScreen extends StatefulWidget {
   final Product? product;
@@ -74,6 +75,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   }
 
   void _showPhotoOptions() {
+    final hasPhoto = _photoPath != null && File(_photoPath!).existsSync();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -81,6 +83,22 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (hasPhoto)
+              ListTile(
+                leading: const Icon(Icons.zoom_in_rounded, color: AppColors.info),
+                title: const Text('Ver imagen ampliada'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  ImageViewerScreen.show(
+                    context,
+                    imagePath: _photoPath!,
+                    title: _nameCtrl.text.trim().isEmpty
+                        ? 'Foto del producto'
+                        : _nameCtrl.text.trim(),
+                    subtitle: '$_category • $_presentation',
+                  );
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.camera_alt_rounded, color: AppColors.primary),
               title: const Text('Tomar foto con cámara'),

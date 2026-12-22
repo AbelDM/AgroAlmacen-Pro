@@ -535,5 +535,175 @@ void main() {
       expect(UpdateService.compareVersions('1.1.9', '1.2.0'), lessThan(0));
       expect(UpdateService.compareVersions('2.0.0', '1.9.9'), greaterThan(0));
     });
+
+    test('Calculadora de Pesaje calcula sacos cerrados, suelto, tara y faltante', () {
+      // 135.5 kg de Urea (saco 50 kg), stock 200 kg, tara de balde 1.2 kg
+      final ok = UnitConverter.calculateWeighing(
+        targetBaseQty: 135.5,
+        unitWeightInBase: 50,
+        currentStockBase: 200,
+        tareBaseQty: 1.2,
+      );
+      expect(ok.fullPackages, 2);
+      expect(ok.fullPackagesBaseQty, 100.0);
+      expect(ok.looseBaseQty, 35.5);
+      expect(ok.looseSubUnitQty, 35500.0);
+      expect(ok.looseGrossWithTare, 36.7);
+      expect(ok.isShortage, isFalse);
+      expect(ok.remainingStockAfter, 64.5);
+
+      // Pedido mayor al stock actual -> detecta faltante exacto
+      final shortage = UnitConverter.calculateWeighing(
+        targetBaseQty: 80,
+        unitWeightInBase: 25,
+        currentStockBase: 55,
+      );
+      expect(shortage.fullPackages, 3);
+      expect(shortage.looseBaseQty, 5.0);
+      expect(shortage.isShortage, isTrue);
+      expect(shortage.shortageBaseQty, 25.0);
+      expect(shortage.remainingStockAfter, 0.0);
+    });
+
+    test('fotos de guías/solicitudes, control de firmas, estado de despacho y settings Drive', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final urea = (await db.getProducts()).firstWhere((p) => p.name == 'Urea');
+
+      // 1. Ingreso con foto de factura del proveedor y SIN firmar aún
+      final entry1 = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-22',
+        voucherNumber: 'F001-0098',
+        partnerName: 'AgroInsumos SAC',
+        packagesCount: 2,
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        documentPhotoPath: '/tmp/factura_0098.jpg',
+        documentType: 'factura_proveedor',
+        isSigned: false,
+      );
+      expect(entry1.movement.documentPhotoPath, '/tmp/factura_0098.jpg');
+      expect(entry1.movement.documentType, 'factura_proveedor');
+      expect(entry1.movement.isSigned, isFalse);
+
+      // 2. Ingreso con guía ya firmada
+      await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-22',
+        voucherNumber: 'GR-0050',
+        partnerName: 'AgroInsumos SAC',
+        packagesCount: 1,
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        documentType: 'guia_proveedor',
+        isSigned: true,
+      );
+
+      var guides = await db.getGuidesSummary();
+      expect(guides.totalReceivedGuides, 2);
+      expect(guides.signedReceivedGuides, 1);
+      expect(guides.unsignedReceivedGuides, 1);
+      expect(guides.totalDocumentsWithPhoto, 1);
+
+      // 3. Firmar la primera guía -> 2 firmadas, 0 sin firmar
+      await db.updateMovementSignature(
+        movementId: entry1.movement.id!,
+        isSigned: true,
+        actorLabel: 'Ayudante de Almacén',
+      );
+      guides = await db.getGuidesSummary();
+      expect(guides.signedReceivedGuides, 2);
+      expect(guides.unsignedReceivedGuides, 0);
+
+      // 4. Salida con foto de solicitud marcada inicialmente como pendiente de despacho
+      final exitPending = await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-22',
+        voucherNumber: 'SOL-010',
+        partnerName: 'Ing. Mariela',
+        inputQuantity: 50,
+        inputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        documentPhotoPath: '/tmp/solicitud_010.jpg',
+        markDispatched: false,
+      );
+      expect(exitPending.movement.isDispatchPending, isTrue);
+      expect(exitPending.movement.documentPhotoPath, '/tmp/solicitud_010.jpg');
+
+      // Marcarla como despachada con éxito
+      await db.updateMovementDispatchStatus(
+        movementId: exitPending.movement.id!,
+        status: 'despachado',
+        actorLabel: 'Ayudante de Almacén',
+      );
+      final updatedExit = (await db.getMovements(
+        productId: urea.id!,
+        searchQuery: 'SOL-010',
+      ))
+          .first;
+      expect(updatedExit.isDispatchedSuccessfully, isTrue);
+
+      // 5. Salida con stock insuficiente -> marcada automáticamente con_deuda y bloqueada de despachado manual
+      final exitDebt = await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-22',
+        voucherNumber: 'SOL-011',
+        partnerName: 'Ing. Noni Nony',
+        inputQuantity: 150,
+        inputUnit: 'kg',
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Posada',
+      );
+      expect(exitDebt.movement.isDispatchWithDebt, isTrue);
+      await expectLater(
+        db.updateMovementDispatchStatus(
+          movementId: exitDebt.movement.id!,
+          status: 'despachado',
+        ),
+        throwsStateError,
+      );
+
+      // 6. Al ingresar nuevo stock y saldar toda la deuda, la salida original pasa a despachado automáticamente
+      await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-23',
+        voucherNumber: 'GR-0051',
+        partnerName: 'AgroInsumos SAC',
+        packagesCount: 2,
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Posada',
+      );
+      await db.settleDebt(
+        debtId: exitDebt.createdDebt!.id!,
+        settleBaseQty: 50,
+        date: '2026-12-23',
+        voucherNumber: 'SOL-011-REG',
+      );
+      final resolvedExit = (await db.getMovements(
+        productId: urea.id!,
+        searchQuery: 'SOL-011',
+      ))
+          .firstWhere((m) => m.voucherNumber == 'SOL-011');
+      expect(resolvedExit.isDispatchedSuccessfully, isTrue);
+
+      // 7. Persistencia de settings locales (Google Drive URI & timestamp)
+      await db.setSetting('drive_file_name', 'AgroAlmacen_DriveSync.json');
+      expect(await db.getSetting('drive_file_name'), 'AgroAlmacen_DriveSync.json');
+      await db.setSetting('drive_file_name', null);
+      expect(await db.getSetting('drive_file_name'), isNull);
+
+      // 8. Backup & Restore mantiene firmas, estados y rutas de documentos
+      final json = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(json);
+      final restoredGuides = await db2.getGuidesSummary();
+      expect(restoredGuides.totalReceivedGuides, 3);
+      expect(restoredGuides.signedReceivedGuides, 2);
+      expect(restoredGuides.totalDocumentsWithPhoto, 2);
+    });
   });
 }

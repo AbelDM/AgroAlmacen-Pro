@@ -9,15 +9,18 @@ import '../services/auth_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
+import 'guides_control_screen.dart';
 import 'initial_stock_screen.dart';
 import 'movement_form_screen.dart';
 import 'product_detail_screen.dart';
+import 'weight_calculator_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   final int refreshToken;
   final VoidCallback onDataChanged;
   final ValueChanged<int> onNavigateTab;
   final VoidCallback? onOpenUsers;
+  final VoidCallback? onOpenDriveSync;
 
   const DashboardScreen({
     super.key,
@@ -25,6 +28,7 @@ class DashboardScreen extends StatefulWidget {
     required this.onDataChanged,
     required this.onNavigateTab,
     this.onOpenUsers,
+    this.onOpenDriveSync,
   });
 
   @override
@@ -123,6 +127,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _openWeightCalculator() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const WeightCalculatorScreen()),
+    );
+    await _load();
+    widget.onDataChanged();
+  }
+
+  Future<void> _openGuidesControl() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GuidesControlScreen(
+          onDataChanged: () {
+            _load();
+            widget.onDataChanged();
+          },
+          onOpenDebts: () => widget.onNavigateTab(3),
+        ),
+      ),
+    );
+    await _load();
+    widget.onDataChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
@@ -188,7 +218,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 12),
           ],
 
-          // Franja de usuario conectado y rol
+          // Franja de usuario conectado, rol y botón directo de Cerrar sesión (visible para todos los roles)
           if (user != null) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -226,11 +256,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                   if (widget.onOpenUsers != null)
-                    TextButton.icon(
+                    IconButton(
+                      tooltip: 'Gestión de Usuarios',
+                      icon: const Icon(Icons.group_add_outlined,
+                          color: AppColors.primary, size: 22),
                       onPressed: widget.onOpenUsers,
-                      icon: const Icon(Icons.group_add_outlined, size: 18),
-                      label: const Text('Usuarios'),
                     ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => AuthService.instance.logout(),
+                    icon: const Icon(Icons.logout_rounded, size: 18),
+                    label: const Text('Salir'),
+                  ),
                 ],
               ),
             ),
@@ -246,7 +287,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   backgroundColor: _pendingInitialStockCount > 0
                       ? AppColors.primary
                       : AppColors.secondary,
-                  minimumSize: const Size(0, 54),
+                  minimumSize: const Size(0, 52),
                 ),
                 onPressed: _openInitialStock,
                 icon: const Icon(Icons.scale_rounded, size: 22),
@@ -257,7 +298,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
           ],
 
           // Accesos directos de operación diaria (Ayudante de Almacén y Super Admin)
@@ -268,7 +309,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
-                      minimumSize: const Size(0, 56),
+                      minimumSize: const Size(0, 54),
                     ),
                     onPressed: () => _openMovement('ingreso'),
                     icon: const Icon(Icons.add_circle_outline_rounded, size: 22),
@@ -280,7 +321,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFFB71C1C),
-                      minimumSize: const Size(0, 56),
+                      minimumSize: const Size(0, 54),
                     ),
                     onPressed: () => _openMovement('salida'),
                     icon: const Icon(Icons.remove_circle_outline_rounded, size: 22),
@@ -289,8 +330,70 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
           ],
+
+          // Herramientas operativas rápidas: Calculadora de Pesaje + Control de Guías + Google Drive
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    backgroundColor: Colors.white,
+                  ),
+                  onPressed: _openWeightCalculator,
+                  icon: const Icon(Icons.calculate_outlined, size: 20),
+                  label: const Text(
+                    'Calcular Peso',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    backgroundColor: Colors.white,
+                    foregroundColor: summary.unsignedGuidesCount > 0
+                        ? AppColors.warning
+                        : AppColors.primary,
+                  ),
+                  onPressed: _openGuidesControl,
+                  icon: Badge(
+                    isLabelVisible: summary.unsignedGuidesCount > 0,
+                    backgroundColor: AppColors.warning,
+                    label: Text('${summary.unsignedGuidesCount}'),
+                    child: const Icon(Icons.fact_check_outlined, size: 20),
+                  ),
+                  label: const Text(
+                    'Guías y Firmas',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (widget.onOpenDriveSync != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 42),
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppColors.info,
+                ),
+                onPressed: widget.onOpenDriveSync,
+                icon: const Icon(Icons.add_to_drive_rounded, size: 20),
+                label: const Text('Sincronizar con Google Drive'),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
 
           // Buscador rápido de productos
           TextField(
@@ -365,22 +468,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 onTap: () => widget.onNavigateTab(1),
               ),
               _summaryCard(
+                title: 'Guías Recibidas',
+                value: '${summary.receivedGuidesCount}',
+                subtitle: summary.unsignedGuidesCount > 0
+                    ? '${summary.unsignedGuidesCount} sin firmar'
+                    : 'Todas firmadas',
+                icon: Icons.receipt_long_rounded,
+                color: summary.unsignedGuidesCount > 0
+                    ? AppColors.warning
+                    : AppColors.info,
+                bgColor: summary.unsignedGuidesCount > 0
+                    ? AppColors.warningContainer
+                    : AppColors.infoContainer,
+                onTap: _openGuidesControl,
+              ),
+              _summaryCard(
                 title: 'Movimientos Hoy',
                 value: '${summary.todayMovements}',
-                subtitle: 'Ingresos y salidas',
+                subtitle: summary.lowStockCount > 0
+                    ? '${summary.lowStockCount} con stock bajo'
+                    : 'Ingresos y salidas',
                 icon: Icons.swap_vert_rounded,
                 color: AppColors.info,
                 bgColor: AppColors.infoContainer,
                 onTap: () => widget.onNavigateTab(2),
-              ),
-              _summaryCard(
-                title: 'Stock Bajo',
-                value: '${summary.lowStockCount}',
-                subtitle: 'Bajo mínimo',
-                icon: Icons.warning_amber_rounded,
-                color: AppColors.warning,
-                bgColor: AppColors.warningContainer,
-                onTap: () => widget.onNavigateTab(1),
               ),
               _summaryCard(
                 title: 'Deudas Pendientes',
@@ -474,7 +585,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Los 30 productos, cultivos y fundos ya están precargados. Registre su primer Ingreso o Salida arriba.',
+                      'Los 30 productos, cultivos y fundos ya están precargados. Registre su stock inicial o sus ingresos y salidas arriba.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                     ),

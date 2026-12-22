@@ -93,4 +93,86 @@ class UnitConverter {
     final rounded = (value * 10000).roundToDouble() / 10000.0;
     return rounded.abs() < 1e-9 ? 0.0 : rounded;
   }
+
+  /// Calcula el desglose de pesaje previo al despacho para un producto dado:
+  /// - cuántas presentaciones cerradas (sacos/bidones/bolsas) entregar,
+  /// - cuánto peso/volumen suelto pesar en balanza (en base y en subunidad g/mL),
+  /// - peso bruto en balanza si hay tara del recipiente,
+  /// - verificación contra stock actual y posible faltante.
+  static WeightBreakdown calculateWeighing({
+    required double targetBaseQty,
+    required double unitWeightInBase,
+    required double currentStockBase,
+    double tareBaseQty = 0.0,
+  }) {
+    final safeTarget = targetBaseQty < 0 ? 0.0 : roundQty(targetBaseQty);
+    final safeTare = tareBaseQty < 0 ? 0.0 : roundQty(tareBaseQty);
+    final safeStock = currentStockBase < 0 ? 0.0 : roundQty(currentStockBase);
+
+    int fullPackages = 0;
+    double looseBaseQty = safeTarget;
+    double equivalentPackages = 0.0;
+
+    if (unitWeightInBase > 0 && safeTarget > 0) {
+      equivalentPackages = roundQty(safeTarget / unitWeightInBase);
+      fullPackages = ((safeTarget + 1e-9) / unitWeightInBase).floor();
+      looseBaseQty = roundQty(safeTarget - (fullPackages * unitWeightInBase));
+      if (looseBaseQty < 1e-6) looseBaseQty = 0.0;
+    }
+
+    final fullPackagesBaseQty = roundQty(fullPackages * unitWeightInBase);
+    final looseGrossWithTare =
+        looseBaseQty > 0 ? roundQty(looseBaseQty + safeTare) : 0.0;
+    final totalGrossWithTare =
+        safeTarget > 0 ? roundQty(safeTarget + safeTare) : 0.0;
+    final isShortage = safeTarget > safeStock + 1e-6;
+    final shortageBaseQty = isShortage ? roundQty(safeTarget - safeStock) : 0.0;
+    final remainingStockAfter =
+        isShortage ? 0.0 : roundQty(safeStock - safeTarget);
+
+    return WeightBreakdown(
+      targetBaseQty: safeTarget,
+      fullPackages: fullPackages,
+      fullPackagesBaseQty: fullPackagesBaseQty,
+      looseBaseQty: looseBaseQty,
+      looseSubUnitQty: roundQty(looseBaseQty * 1000.0),
+      tareBaseQty: safeTare,
+      looseGrossWithTare: looseGrossWithTare,
+      totalGrossWithTare: totalGrossWithTare,
+      equivalentPackages: equivalentPackages,
+      isShortage: isShortage,
+      shortageBaseQty: shortageBaseQty,
+      remainingStockAfter: remainingStockAfter,
+    );
+  }
+}
+
+class WeightBreakdown {
+  final double targetBaseQty;
+  final int fullPackages;
+  final double fullPackagesBaseQty;
+  final double looseBaseQty;
+  final double looseSubUnitQty; // g para kg, mL para L
+  final double tareBaseQty;
+  final double looseGrossWithTare;
+  final double totalGrossWithTare;
+  final double equivalentPackages;
+  final bool isShortage;
+  final double shortageBaseQty;
+  final double remainingStockAfter;
+
+  const WeightBreakdown({
+    required this.targetBaseQty,
+    required this.fullPackages,
+    required this.fullPackagesBaseQty,
+    required this.looseBaseQty,
+    required this.looseSubUnitQty,
+    required this.tareBaseQty,
+    required this.looseGrossWithTare,
+    required this.totalGrossWithTare,
+    required this.equivalentPackages,
+    required this.isShortage,
+    required this.shortageBaseQty,
+    required this.remainingStockAfter,
+  });
 }

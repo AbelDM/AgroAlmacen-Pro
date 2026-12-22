@@ -8,7 +8,7 @@ class KardexMovement {
   final String date; // YYYY-MM-DD
   final String voucherNumber; // Nro. comprobante / Nro. guía
   final String partnerName; // Proveedor / Solicitante
-  final String movementType; // 'ingreso' | 'salida'
+  final String movementType; // 'ingreso' | 'salida' | 'stock_inicial'
   final double? entryPackages; // Cantidad de sacos/bolsas/cajas/bidones
   final double entryBaseQty; // En kg o L
   final double? exitInputQty; // Cantidad original digitada en salida
@@ -22,6 +22,20 @@ class KardexMovement {
   final int? debtId;
   final String? createdByUser;
   final String createdAt;
+
+  // Documentación física, firmas y control de despacho (v4)
+  final String? documentPhotoPath; // Foto de guía/factura proveedor o solicitud
+  final String? documentType; // 'guia_proveedor' | 'factura_proveedor' | 'solicitud_despacho'
+  final String dispatchStatus; // 'despachado' | 'pendiente' | 'con_deuda'
+  final String? dispatchedAt;
+  final String? dispatchedBy;
+  final bool isSigned; // Si el almacenero firmó la guía / documento
+  final String? signedAt;
+  final String? signedBy;
+
+  // Campos calculados (JOIN con debts)
+  final double linkedDebtRemainingQty;
+  final String? linkedDebtStatus;
 
   const KardexMovement({
     this.id,
@@ -47,15 +61,47 @@ class KardexMovement {
     this.debtId,
     this.createdByUser,
     required this.createdAt,
+    this.documentPhotoPath,
+    this.documentType,
+    this.dispatchStatus = 'despachado',
+    this.dispatchedAt,
+    this.dispatchedBy,
+    this.isSigned = false,
+    this.signedAt,
+    this.signedBy,
+    this.linkedDebtRemainingQty = 0,
+    this.linkedDebtStatus,
   });
 
   bool get isInitialStock => movementType == 'stock_inicial';
+  bool get isSupplierEntry => movementType == 'ingreso';
   bool get isEntry => movementType == 'ingreso' || movementType == 'stock_inicial';
   bool get isExit => movementType == 'salida';
   bool get hadShortage =>
       requestedBaseQty != null && (requestedBaseQty! - exitBaseQty) > 1e-6;
   double get shortageQty =>
       hadShortage ? (requestedBaseQty! - exitBaseQty) : 0.0;
+
+  bool get hasOpenLinkedDebt =>
+      linkedDebtRemainingQty > 1e-6 && linkedDebtStatus != 'saldado';
+
+  /// Estado efectivo del despacho para salidas.
+  /// Prioriza deuda abierta real si existe; en caso contrario usa `dispatchStatus`.
+  String get effectiveDispatchStatus {
+    if (!isExit) return 'recibido';
+    if (hasOpenLinkedDebt || dispatchStatus == 'con_deuda') {
+      return hasOpenLinkedDebt ? 'con_deuda' : dispatchStatus;
+    }
+    return dispatchStatus;
+  }
+
+  bool get isDispatchedSuccessfully =>
+      isExit && effectiveDispatchStatus == 'despachado';
+  bool get isDispatchPending => isExit && effectiveDispatchStatus == 'pendiente';
+  bool get isDispatchWithDebt => isExit && effectiveDispatchStatus == 'con_deuda';
+
+  bool get hasDocumentPhoto =>
+      documentPhotoPath != null && documentPhotoPath!.trim().isNotEmpty;
 
   String get typeLabel {
     switch (movementType) {
@@ -65,6 +111,34 @@ class KardexMovement {
         return 'Ingreso';
       default:
         return 'Salida';
+    }
+  }
+
+  String get documentTypeLabel {
+    switch (documentType) {
+      case 'factura_proveedor':
+        return 'Factura de proveedor';
+      case 'guia_proveedor':
+        return 'Guía de proveedor';
+      case 'solicitud_despacho':
+        return 'Solicitud de despacho';
+      default:
+        return isSupplierEntry
+            ? 'Guía / Factura proveedor'
+            : (isExit ? 'Documento de solicitud' : 'Registro interno');
+    }
+  }
+
+  String get dispatchStatusLabel {
+    switch (effectiveDispatchStatus) {
+      case 'despachado':
+        return 'Despachado con éxito';
+      case 'con_deuda':
+        return 'Con deuda pendiente';
+      case 'pendiente':
+        return 'Pendiente de despacho';
+      default:
+        return 'Recibido en almacén';
     }
   }
 
@@ -89,6 +163,14 @@ class KardexMovement {
       'debt_id': debtId,
       'created_by_user': createdByUser,
       'created_at': createdAt,
+      'document_photo_path': documentPhotoPath,
+      'document_type': documentType,
+      'dispatch_status': dispatchStatus,
+      'dispatched_at': dispatchedAt,
+      'dispatched_by': dispatchedBy,
+      'is_signed': isSigned ? 1 : 0,
+      'signed_at': signedAt,
+      'signed_by': signedBy,
     };
   }
 
@@ -117,6 +199,17 @@ class KardexMovement {
       debtId: map['debt_id'] as int?,
       createdByUser: map['created_by_user'] as String?,
       createdAt: map['created_at'] as String,
+      documentPhotoPath: map['document_photo_path'] as String?,
+      documentType: map['document_type'] as String?,
+      dispatchStatus: (map['dispatch_status'] as String?) ?? 'despachado',
+      dispatchedAt: map['dispatched_at'] as String?,
+      dispatchedBy: map['dispatched_by'] as String?,
+      isSigned: ((map['is_signed'] as num?) ?? 0).toInt() == 1,
+      signedAt: map['signed_at'] as String?,
+      signedBy: map['signed_by'] as String?,
+      linkedDebtRemainingQty:
+          ((map['linked_debt_remaining_qty'] as num?) ?? 0).toDouble(),
+      linkedDebtStatus: map['linked_debt_status'] as String?,
     );
   }
 }

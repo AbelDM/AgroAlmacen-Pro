@@ -79,6 +79,28 @@ class MovementResult {
   bool get hasOpenDebts => activeProductDebtCount > 0 && activeProductDebtTotal > 1e-6;
 }
 
+class GuidesSummary {
+  final int totalReceivedGuides; // Ingresos de proveedor
+  final int signedReceivedGuides;
+  final int unsignedReceivedGuides;
+  final int totalExitRequests; // Salidas registradas
+  final int dispatchedExits;
+  final int pendingDispatchExits;
+  final int exitsWithDebt;
+  final int totalDocumentsWithPhoto;
+
+  const GuidesSummary({
+    required this.totalReceivedGuides,
+    required this.signedReceivedGuides,
+    required this.unsignedReceivedGuides,
+    required this.totalExitRequests,
+    required this.dispatchedExits,
+    required this.pendingDispatchExits,
+    required this.exitsWithDebt,
+    required this.totalDocumentsWithPhoto,
+  });
+}
+
 class DashboardSummary {
   final int totalProducts;
   final int todayMovements;
@@ -86,6 +108,9 @@ class DashboardSummary {
   final int activeDebtCount;
   final double activeDebtKg;
   final double activeDebtLiters;
+  final int receivedGuidesCount;
+  final int unsignedGuidesCount;
+  final int pendingDispatchCount;
 
   const DashboardSummary({
     required this.totalProducts,
@@ -94,6 +119,9 @@ class DashboardSummary {
     required this.activeDebtCount,
     required this.activeDebtKg,
     required this.activeDebtLiters,
+    this.receivedGuidesCount = 0,
+    this.unsignedGuidesCount = 0,
+    this.pendingDispatchCount = 0,
   });
 }
 

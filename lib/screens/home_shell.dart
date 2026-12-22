@@ -3,15 +3,18 @@ import 'package:material_ui/material_ui.dart';
 import '../database/database_helper.dart';
 import '../models/app_user.dart';
 import '../services/auth_service.dart';
+import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'catalog_screen.dart';
 import 'dashboard_screen.dart';
 import 'debts_screen.dart';
+import 'guides_control_screen.dart';
 import 'kardex_screen.dart';
 import 'reports_screen.dart';
 import 'settings_masters_screen.dart';
 import 'users_management_screen.dart';
+import 'weight_calculator_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -24,6 +27,7 @@ class _HomeShellState extends State<HomeShell> {
   int _currentIndex = 0;
   int _refreshToken = 0;
   int _activeDebtCount = 0;
+  int _unsignedGuidesCount = 0;
 
   static const _titles = [
     'AgroAlmacén Pro',
@@ -44,7 +48,10 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _refreshBadge() async {
     final summary = await DatabaseHelper.instance.getDashboardSummary();
     if (mounted) {
-      setState(() => _activeDebtCount = summary.activeDebtCount);
+      setState(() {
+        _activeDebtCount = summary.activeDebtCount;
+        _unsignedGuidesCount = summary.unsignedGuidesCount;
+      });
     }
   }
 
@@ -58,12 +65,15 @@ class _HomeShellState extends State<HomeShell> {
     _refreshBadge();
   }
 
-  Future<void> _openSettings() async {
+  Future<void> _openSettings({int initialTabIndex = 0}) async {
     if (!_user.role.canManageMasters) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => SettingsMastersScreen(onDataChanged: _triggerGlobalRefresh),
+        builder: (_) => SettingsMastersScreen(
+          onDataChanged: _triggerGlobalRefresh,
+          initialTabIndex: initialTabIndex,
+        ),
       ),
     );
     _triggerGlobalRefresh();
@@ -74,6 +84,27 @@ class _HomeShellState extends State<HomeShell> {
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const UsersManagementScreen()),
+    );
+    _triggerGlobalRefresh();
+  }
+
+  Future<void> _openCalculator() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const WeightCalculatorScreen()),
+    );
+    _triggerGlobalRefresh();
+  }
+
+  Future<void> _openGuidesControl() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GuidesControlScreen(
+          onDataChanged: _triggerGlobalRefresh,
+          onOpenDebts: () => _navigateToTab(3),
+        ),
+      ),
     );
     _triggerGlobalRefresh();
   }
@@ -177,9 +208,11 @@ class _HomeShellState extends State<HomeShell> {
     final user = _user;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -243,6 +276,34 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
               const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.calculate_outlined, color: AppColors.primary),
+                title: const Text('Calculadora de Pesaje'),
+                subtitle: const Text(
+                  'Calcula sacos, sobrantes y tara antes de despachar',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openCalculator();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.fact_check_outlined, color: AppColors.primary),
+                title: const Text('Control de Guías y Despachos'),
+                subtitle: Text(
+                  _unsignedGuidesCount > 0
+                      ? '$_unsignedGuidesCount guía(s) pendiente(s) de firma'
+                      : 'Firmas, fotos y estado de salidas',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openGuidesControl();
+                },
+              ),
               if (user.role.canManageUsers)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -259,11 +320,53 @@ class _HomeShellState extends State<HomeShell> {
                     _openUsers();
                   },
                 ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.add_to_drive_rounded, color: AppColors.info),
+                title: const Text('Sincronizar con Google Drive'),
+                subtitle: const Text(
+                  'Respaldo en la nube con fotos y datos',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  if (user.role.canManageMasters) {
+                    _openSettings(initialTabIndex: 3);
+                  } else {
+                    final messenger = ScaffoldMessenger.of(context);
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text('Preparando respaldo para Google Drive...'),
+                      ),
+                    );
+                    try {
+                      final res = await DriveSyncService.syncNow();
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: res.completed
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                          content: Text(res.message),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: AppColors.danger,
+                          content: Text('Error al sincronizar con Drive: $e'),
+                        ),
+                      );
+                    }
+                  }
+                },
+              ),
               if (user.role.canManageMasters)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.settings_outlined, color: AppColors.primary),
-                  title: const Text('Ajustes, Maestros y Respaldo'),
+                  title: const Text('Ajustes y Maestros'),
                   onTap: () {
                     Navigator.pop(ctx);
                     _openSettings();
@@ -309,20 +412,19 @@ class _HomeShellState extends State<HomeShell> {
                 },
               ),
               const Divider(),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.logout_rounded, color: AppColors.danger),
-                title: const Text(
-                  'Cerrar sesión / Cambiar de usuario',
-                  style: TextStyle(
-                    color: AppColors.danger,
-                    fontWeight: FontWeight.w600,
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger,
                   ),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await AuthService.instance.logout();
+                  },
+                  icon: const Icon(Icons.logout_rounded),
+                  label: const Text('Cerrar sesión / Cambiar de usuario'),
                 ),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await AuthService.instance.logout();
-                },
               ),
             ],
           ),
@@ -341,6 +443,9 @@ class _HomeShellState extends State<HomeShell> {
         onDataChanged: _triggerGlobalRefresh,
         onNavigateTab: _navigateToTab,
         onOpenUsers: user.role.canManageUsers ? _openUsers : null,
+        onOpenDriveSync: user.role.canManageMasters
+            ? () => _openSettings(initialTabIndex: 3)
+            : null,
       ),
       CatalogScreen(
         refreshToken: _refreshToken,
@@ -376,17 +481,26 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
-          if (user.role.canManageUsers)
-            IconButton(
-              tooltip: 'Gestión de Usuarios',
-              icon: const Icon(Icons.group_outlined),
-              onPressed: _openUsers,
+          IconButton(
+            tooltip: 'Calculadora de Pesaje',
+            icon: const Icon(Icons.calculate_outlined),
+            onPressed: _openCalculator,
+          ),
+          IconButton(
+            tooltip: 'Control de Guías y Despachos',
+            icon: Badge(
+              isLabelVisible: _unsignedGuidesCount > 0,
+              backgroundColor: AppColors.warning,
+              label: Text('$_unsignedGuidesCount'),
+              child: const Icon(Icons.fact_check_outlined),
             ),
+            onPressed: _openGuidesControl,
+          ),
           if (user.role.canManageMasters)
             IconButton(
-              tooltip: 'Ajustes, Maestros y Respaldo',
+              tooltip: 'Ajustes, Maestros y Google Drive',
               icon: const Icon(Icons.settings_outlined),
-              onPressed: _openSettings,
+              onPressed: () => _openSettings(),
             ),
           IconButton(
             tooltip: 'Mi cuenta (${user.role.label})',
