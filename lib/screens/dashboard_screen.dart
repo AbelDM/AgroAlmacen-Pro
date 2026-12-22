@@ -1,0 +1,454 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../database/database_helper.dart';
+import '../models/debt.dart';
+import '../models/master_models.dart';
+import '../models/movement.dart';
+import '../models/product.dart';
+import '../theme/app_theme.dart';
+import '../widgets/product_avatar.dart';
+import 'movement_form_screen.dart';
+import 'product_detail_screen.dart';
+
+class DashboardScreen extends StatefulWidget {
+  final int refreshToken;
+  final VoidCallback onDataChanged;
+  final ValueChanged<int> onNavigateTab;
+
+  const DashboardScreen({
+    super.key,
+    required this.refreshToken,
+    required this.onDataChanged,
+    required this.onNavigateTab,
+  });
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  final _searchCtrl = TextEditingController();
+  DashboardSummary? _summary;
+  List<KardexMovement> _recentMovements = [];
+  List<WarehouseDebt> _activeDebts = [];
+  List<Product> _searchResults = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken) {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final summary = await DatabaseHelper.instance.getDashboardSummary();
+    final recent = await DatabaseHelper.instance.getMovements(limit: 6);
+    final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
+    if (mounted) {
+      setState(() {
+        _summary = summary;
+        _recentMovements = recent;
+        _activeDebts = debts;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _onSearch(String query) async {
+    if (query.trim().isEmpty) {
+      setState(() => _searchResults = []);
+      return;
+    }
+    final res = await DatabaseHelper.instance.getProducts(searchQuery: query);
+    if (mounted) {
+      setState(() => _searchResults = res.take(5).toList());
+    }
+  }
+
+  Future<void> _openMovement(String type) async {
+    final res = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(builder: (_) => MovementFormScreen(initialType: type)),
+    );
+    if (res != null) {
+      await _load();
+      widget.onDataChanged();
+      if (res == 'open_debts') {
+        widget.onNavigateTab(3);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _summary;
+
+    if (_loading || summary == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // Accesos directos grandes para uso con una mano en almacén
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    minimumSize: const Size(0, 56),
+                  ),
+                  onPressed: () => _openMovement('ingreso'),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 22),
+                  label: const Text('+ Ingreso'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFB71C1C),
+                    minimumSize: const Size(0, 56),
+                  ),
+                  onPressed: () => _openMovement('salida'),
+                  icon: const Icon(Icons.remove_circle_outline_rounded, size: 22),
+                  label: const Text('- Salida'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // Buscador rápido de productos
+          TextField(
+            controller: _searchCtrl,
+            decoration: InputDecoration(
+              hintText: 'Consulta rápida de stock (ej: Urea, Vitaris)...',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _searchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        _onSearch('');
+                      },
+                    )
+                  : null,
+            ),
+            onChanged: _onSearch,
+          ),
+          if (_searchResults.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Card(
+              child: Column(
+                children: _searchResults.map((p) {
+                  return ListTile(
+                    leading: ProductAvatar(product: p, size: 40),
+                    title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(p.presentationSummary),
+                    trailing: Text(
+                      Formatters.qtyWithUnit(p.currentStock, p.baseUnit),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: p.currentStock > 0 ? AppColors.primary : AppColors.danger,
+                      ),
+                    ),
+                    onTap: () async {
+                      final res = await Navigator.push<Object?>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ProductDetailScreen(productId: p.id!),
+                        ),
+                      );
+                      if (res != null) {
+                        await _load();
+                        widget.onDataChanged();
+                        if (res == 'open_debts') widget.onNavigateTab(3);
+                      }
+                    },
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+
+          // Tarjetas de resumen rápido (2x2)
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.55,
+            children: [
+              _summaryCard(
+                title: 'Total Productos',
+                value: '${summary.totalProducts}',
+                subtitle: 'Catálogo activo',
+                icon: Icons.inventory_2_rounded,
+                color: AppColors.primary,
+                bgColor: AppColors.primaryContainer,
+                onTap: () => widget.onNavigateTab(1),
+              ),
+              _summaryCard(
+                title: 'Movimientos Hoy',
+                value: '${summary.todayMovements}',
+                subtitle: 'Ingresos y salidas',
+                icon: Icons.swap_vert_rounded,
+                color: AppColors.info,
+                bgColor: AppColors.infoContainer,
+                onTap: () => widget.onNavigateTab(2),
+              ),
+              _summaryCard(
+                title: 'Stock Bajo',
+                value: '${summary.lowStockCount}',
+                subtitle: 'Bajo mínimo',
+                icon: Icons.warning_amber_rounded,
+                color: AppColors.warning,
+                bgColor: AppColors.warningContainer,
+                onTap: () => widget.onNavigateTab(1),
+              ),
+              _summaryCard(
+                title: 'Deudas Pendientes',
+                value: '${summary.activeDebtCount}',
+                subtitle: summary.activeDebtCount == 0
+                    ? 'Sin pendientes'
+                    : '${Formatters.qtyWithUnit(summary.activeDebtKg, 'kg')} / ${Formatters.qtyWithUnit(summary.activeDebtLiters, 'L')}',
+                icon: Icons.assignment_late_rounded,
+                color: AppColors.danger,
+                bgColor: AppColors.dangerContainer,
+                onTap: () => widget.onNavigateTab(3),
+              ),
+            ],
+          ),
+
+          // Alerta destacada de Deudas Pendientes
+          if (_activeDebts.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Alertas de Deuda Pendiente',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.danger,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => widget.onNavigateTab(3),
+                  child: const Text('Ver todas'),
+                ),
+              ],
+            ),
+            ..._activeDebts.take(3).map((d) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: AppColors.danger.withValues(alpha: 0.4)),
+                  ),
+                  child: ListTile(
+                    leading: const CircleAvatar(
+                      backgroundColor: AppColors.dangerContainer,
+                      child: Icon(Icons.pending_actions_rounded, color: AppColors.danger),
+                    ),
+                    title: Text(
+                      '${d.productName} • Debe ${Formatters.qtyWithUnit(d.remainingQty, d.baseUnit)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    ),
+                    subtitle: Text(
+                      'Guía ${d.voucherNumber} • ${d.requesterName} • ${d.destinationName}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => widget.onNavigateTab(3),
+                  ),
+                ),
+              );
+            }),
+          ],
+
+          // Últimos movimientos registrados
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Últimos Movimientos',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+              ),
+              TextButton(
+                onPressed: () => widget.onNavigateTab(2),
+                child: const Text('Ver Kardex'),
+              ),
+            ],
+          ),
+          if (_recentMovements.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: const [
+                    Icon(Icons.agriculture_rounded, size: 40, color: AppColors.primary),
+                    SizedBox(height: 8),
+                    Text(
+                      '¡Almacén listo para operar!',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Los 30 productos, cultivos y fundos ya están precargados. Registre su primer Ingreso o Salida arriba.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            ..._recentMovements.map((m) {
+              final accent = m.isEntry ? AppColors.primary : AppColors.danger;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: m.isEntry
+                          ? AppColors.primaryContainer
+                          : AppColors.dangerContainer,
+                      child: Icon(
+                        m.isEntry
+                            ? Icons.arrow_downward_rounded
+                            : Icons.arrow_upward_rounded,
+                        color: accent,
+                      ),
+                    ),
+                    title: Text(
+                      m.productName,
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                    ),
+                    subtitle: Text(
+                      '${Formatters.dateDisplay(m.date)} • ${m.partnerName} • ${m.originDestination}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          m.isEntry
+                              ? '+${Formatters.qtyWithUnit(m.entryBaseQty, m.productBaseUnit)}'
+                              : '-${Formatters.qtyWithUnit(m.exitBaseQty, m.productBaseUnit)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: accent,
+                          ),
+                        ),
+                        Text(
+                          'Saldo: ${Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit)}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryCard({
+    required String title,
+    required String value,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required Color bgColor,
+    required VoidCallback onTap,
+  }) {
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, size: 17, color: color),
+                  ),
+                ],
+              ),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
