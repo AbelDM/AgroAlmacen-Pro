@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Versión del release (ej. v1.0.1)'
+        description: 'Versión del release (ej. v1.1.1)'
         required: true
         type: string
 
@@ -41,8 +41,32 @@ jobs:
           flutter analyze
           flutter test
 
+      - name: Configure Android Release Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: Missing ANDROID_KEYSTORE_BASE64 secret!"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > android/app/release.jks
+          cat > android/key.properties <<EOF
+          storePassword=$KEYSTORE_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          storeFile=release.jks
+          EOF
+
       - name: Build Android Release APK
         run: flutter build apk --release
+
+      - name: Verify APK Signature (v1 + v2 + v3)
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk
 
       - name: Prepare versioned APK artifact
         env:
@@ -65,15 +89,14 @@ jobs:
 
             ### Descarga e Instalación
             1. Descarga **`AgroAlmacen-Pro-${{ inputs.tag || github.ref_name }}.apk`** en la sección **Assets** de abajo.
-            2. Ábrelo en tu teléfono Android y habilita *"Instalar apps de orígenes desconocidos"* si el sistema lo solicita.
+            2. Si habías instalado una versión previa de prueba (`v1.0.0` / `v1.1.0`), desinstálala una sola vez antes de instalar esta versión firmada con certificado oficial de release (a partir de ahora todas las futuras actualizaciones se instalarán encima sin perder datos).
+            3. Ábrelo en tu teléfono Android y habilita *"Instalar apps de orígenes desconocidos"* si el sistema lo solicita.
 
-            ### Características destacadas
+            ### Novedades y características
+            - **Firma oficial de Release (v1 + v2 + v3) y compatibilidad Android:** corrección del error *"el paquete no es válido"* para instalación estable en teléfonos Android.
+            - **Nuevo icono creativo personalizado** (Adaptive Icon + icono redondo) y logo integrado en la pantalla de inicio de sesión.
             - **3 roles de usuario y permisos:** Super Admin (acceso total), Jefe de Almacén (gestión de stock, reportes y creación de Ayudantes) y Ayudante de Almacén (registro de ingresos/salidas y generación de reportes). Accesos iniciales: `admin`, `jefe`, `ayudante` (PIN `1234`).
-            - **30 productos precargados** (27 fertilizantes + 3 agroquímicos) con presentaciones y pesos/volúmenes exactos.
-            - **Maestros precargados:** `Ing. Mariela` (Cebolla), `Ing. Noni Nony` (Almácigo), cultivos `Cebolla` / `Almácigo` y fundos `Fundo Cayma` / `Fundo Posada`.
-            - **Doble unidad automática:** ingresos en sacos/bolsas/cajas/bidones convertidos a `kg` o `L`, y salidas directas en `kg`, `g`, `L` o `mL`.
-            - **Deudas / Pendientes (Backorder):** despachos parciales sin bloquear operación y regularización total o parcial al ingresar nuevo stock.
-            - **Reportes en PDF y Excel (`.xlsx`)** con filtros por día, semana, mes, rango de fechas y maestros, además de copia de seguridad local en `.json`.
+            - **30 productos precargados** (27 fertilizantes + 3 agroquímicos), lógica de doble unidad, control de Deudas/Pendientes (Backorder), reportes en PDF y Excel (`.xlsx`) y copia de seguridad local en `.json`.
           files: |
             release-assets/*.apk
             release-assets/*.sha256.txt

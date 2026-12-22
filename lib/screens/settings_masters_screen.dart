@@ -535,7 +535,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 SizedBox(height: 6),
                 Text(
-                  'Versión 1.1.0 • Offline-First SQLite\nGestión de Kardex agrícola con control de roles (Super Admin, Jefe y Ayudante de Almacén), doble unidad, deudas por stock insuficiente y reportes PDF / Excel.',
+                  'Versión 1.1.1 • Offline-First SQLite\nGestión de Kardex agrícola con control de roles (Super Admin, Jefe y Ayudante de Almacén), doble unidad, deudas por stock insuficiente y reportes PDF / Excel.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
               ],
