@@ -536,7 +536,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.2.0 • Offline-First SQLite\nGestión de Kardex agrícola con stock inicial único por peso total, cálculo de sacos y sobrantes, control de 3 roles, deudas, reportes PDF / Excel y actualización directa sin pérdida de datos.',
+                  'Versión 1.2.1 • Offline-First SQLite\nGestión de Kardex agrícola con stock inicial único por peso total, cálculo de sacos y sobrantes, control de 3 roles, deudas, reportes PDF / Excel y actualización directa sin pérdida de datos.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),

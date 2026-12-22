@@ -3,8 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../theme/app_theme.dart';
 
@@ -14,6 +12,7 @@ class UpdateInfo {
   final String releaseTitle;
   final String releaseNotes;
   final String apkDownloadUrl;
+  final String releasePageUrl;
   final int? apkSizeBytes;
 
   const UpdateInfo({
@@ -22,6 +21,7 @@ class UpdateInfo {
     required this.releaseTitle,
     required this.releaseNotes,
     required this.apkDownloadUrl,
+    required this.releasePageUrl,
     this.apkSizeBytes,
   });
 }
@@ -29,7 +29,7 @@ class UpdateInfo {
 class UpdateService {
   static const String _repoOwner = 'AbelDM';
   static const String _repoName = 'AgroAlmacen-Pro';
-  static const String fallbackVersion = '1.2.0';
+  static const String fallbackVersion = '1.2.1';
   static const MethodChannel _channel =
       MethodChannel('com.agroalmacen.agro_almacen_pro/updater');
 
@@ -43,7 +43,7 @@ class UpdateService {
     return fallbackVersion;
   }
 
-  /// Compara dos versiones semánticas (ej. "1.2.0" vs "1.1.1").
+  /// Compara dos versiones semánticas (ej. "1.2.1" vs "1.1.1").
   /// Retorna >0 si [a] > [b], 0 si iguales, <0 si [a] < [b].
   static int compareVersions(String a, String b) {
     List<int> parse(String v) {
@@ -108,12 +108,16 @@ class UpdateService {
       }
       if (apkUrl == null || apkUrl.isEmpty) return null;
 
+      final releasePage = (json['html_url'] as String?) ??
+          'https://github.com/$_repoOwner/$_repoName/releases/tag/$tagName';
+
       return UpdateInfo(
         currentVersion: currentVersion,
         latestVersion: latestVersion,
         releaseTitle: (json['name'] as String?) ?? 'AgroAlmacén Pro v$latestVersion',
         releaseNotes: (json['body'] as String?) ?? '',
         apkDownloadUrl: apkUrl,
+        releasePageUrl: releasePage,
         apkSizeBytes: apkSize,
       );
     } catch (_) {
@@ -123,57 +127,11 @@ class UpdateService {
     }
   }
 
-  /// Descarga el APK al caché local de actualizaciones y lanza el instalador nativo de Android
-  /// para actualizar la app sin borrar ni reiniciar los datos SQLite.
-  static Future<String> downloadAndInstall(
-    UpdateInfo info, {
-    void Function(double progress)? onProgress,
-  }) async {
-    final cacheDir = await getTemporaryDirectory();
-    final updatesDir = Directory(p.join(cacheDir.path, 'updates'));
-    if (!await updatesDir.exists()) {
-      await updatesDir.create(recursive: true);
-    }
-
-    final apkPath = p.join(updatesDir.path, 'AgroAlmacen-Pro-v${info.latestVersion}.apk');
-    final apkFile = File(apkPath);
-
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-    try {
-      final req = await client.getUrl(Uri.parse(info.apkDownloadUrl));
-      req.headers.set(HttpHeaders.userAgentHeader, 'AgroAlmacen-Pro/${info.currentVersion}');
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        throw HttpException('No se pudo descargar el APK (HTTP ${res.statusCode}).');
-      }
-
-      final totalBytes = res.contentLength > 0
-          ? res.contentLength
-          : (info.apkSizeBytes ?? 0);
-      int received = 0;
-
-      final sink = apkFile.openWrite();
-      try {
-        await for (final chunk in res) {
-          sink.add(chunk);
-          received += chunk.length;
-          if (totalBytes > 0 && onProgress != null) {
-            onProgress((received / totalBytes).clamp(0.0, 1.0));
-          }
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
-      }
-    } finally {
-      client.close(force: true);
-    }
-
-    final result = await _channel.invokeMethod<String>(
-      'installApk',
-      {'path': apkFile.path},
-    );
-    return result ?? 'launched';
+  /// Abre el enlace directo de descarga del APK en el navegador del teléfono.
+  /// Al instalar el APK descargado (mismo Keystore oficial), Android actualiza
+  /// la app sin borrar ni reiniciar los datos SQLite.
+  static Future<void> openDownloadUrl(String url) async {
+    await _channel.invokeMethod<bool>('openUrl', {'url': url});
   }
 
   /// Muestra un diálogo interactivo para descargar e instalar la actualización en sitio.
@@ -181,114 +139,72 @@ class UpdateService {
     BuildContext context,
     UpdateInfo info,
   ) async {
-    double progress = 0;
-    bool downloading = false;
-    String? statusMsg;
+    final sizeMb = info.apkSizeBytes != null
+        ? ' (${(info.apkSizeBytes! / (1024 * 1024)).toStringAsFixed(1)} MB)'
+        : '';
 
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          icon: const Icon(Icons.system_update_rounded,
-              color: AppColors.primary, size: 40),
-          title: Text('Actualización disponible (v${info.latestVersion})'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Tu versión actual es v${info.currentVersion}. Hay una nueva versión lista para instalar.',
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.system_update_rounded,
+            color: AppColors.primary, size: 40),
+        title: Text('Nueva versión v${info.latestVersion}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Tu versión actual es v${info.currentVersion}. Hay una nueva versión disponible$sizeMb.',
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
               ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.shield_outlined, size: 18, color: AppColors.primary),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Actualización segura: se conservarán intactos todos tus productos, Kardex, deudas y usuarios.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.shield_outlined, size: 18, color: AppColors.primary),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Actualización sin pérdida de datos: al abrir el archivo descargado desde tu Administrador de Archivos, Android actualizará la app conservando productos, Kardex, deudas y usuarios.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              if (downloading) ...[
-                const SizedBox(height: 16),
-                LinearProgressIndicator(value: progress > 0 ? progress : null),
-                const SizedBox(height: 6),
-                Text(
-                  progress > 0
-                      ? 'Descargando APK... ${(progress * 100).toStringAsFixed(0)}%'
-                      : 'Conectando con GitHub Releases...',
-                  style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
-                ),
-              ],
-              if (statusMsg != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  statusMsg!,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.warning,
-                    fontWeight: FontWeight.w600,
                   ),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            if (!downloading)
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Más tarde'),
+                ],
               ),
-            ElevatedButton.icon(
-              onPressed: downloading
-                  ? null
-                  : () async {
-                      setLocal(() {
-                        downloading = true;
-                        statusMsg = null;
-                        progress = 0;
-                      });
-                      try {
-                        final res = await downloadAndInstall(
-                          info,
-                          onProgress: (p) => setLocal(() => progress = p),
-                        );
-                        if (res == 'permission_required') {
-                          setLocal(() {
-                            downloading = false;
-                            statusMsg =
-                                'Active "Permitir desde esta fuente" para AgroAlmacén Pro y luego vuelva a tocar "Actualizar ahora".';
-                          });
-                        } else if (ctx.mounted) {
-                          Navigator.pop(ctx);
-                        }
-                      } catch (e) {
-                        setLocal(() {
-                          downloading = false;
-                          statusMsg = 'Error al descargar/instalar: $e';
-                        });
-                      }
-                    },
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('Actualizar ahora'),
             ),
           ],
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Más tarde'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              try {
+                await openDownloadUrl(info.apkDownloadUrl);
+                if (ctx.mounted) Navigator.pop(ctx);
+              } catch (e) {
+                if (ctx.mounted) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    SnackBar(content: Text('No se pudo abrir la descarga: $e')),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.download_rounded),
+            label: const Text('Descargar APK'),
+          ),
+        ],
       ),
     );
   }
