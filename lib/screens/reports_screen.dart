@@ -8,6 +8,7 @@ import '../models/debt.dart';
 import '../models/master_models.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
+import '../services/drive_sync_service.dart';
 import '../services/report_service.dart';
 import '../theme/app_theme.dart';
 
@@ -228,7 +229,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return parts.isEmpty ? 'Sin filtros adicionales' : parts.join(' | ');
   }
 
-  Future<void> _exportPdf({required bool shareDirectly}) async {
+  Future<void> _exportPdf({
+    required bool shareDirectly,
+    bool saveToDrive = false,
+  }) async {
     setState(() => _exporting = true);
     try {
       final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
@@ -265,6 +269,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
           break;
       }
 
+      if (saveToDrive) {
+        final res = await DriveSyncService.saveBinaryReportToDrive(
+          bytes: bytes,
+          fileName: fileName,
+          mimeType: 'application/pdf',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor:
+                  res.completed ? AppColors.primary : AppColors.textSecondary,
+              content: Text(res.message),
+            ),
+          );
+        }
+        return;
+      }
+
       final file = await ReportService.saveReportFile(bytes, fileName);
       if (shareDirectly) {
         await ReportService.shareFile(file, subject: title);
@@ -282,7 +304,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
-  Future<void> _exportExcel() async {
+  Future<void> _exportExcel({bool saveToDrive = false}) async {
     setState(() => _exporting = true);
     try {
       final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
@@ -312,6 +334,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
           fileName = 'Deudas_Pendientes_AgroAlmacen_$stamp.xlsx';
           subject = 'Excel Deudas Pendientes - AgroAlmacén Pro';
           break;
+      }
+
+      if (saveToDrive) {
+        final res = await DriveSyncService.saveBinaryReportToDrive(
+          bytes: bytes,
+          fileName: fileName,
+          mimeType:
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor:
+                  res.completed ? AppColors.primary : AppColors.textSecondary,
+              content: Text(res.message),
+            ),
+          );
+        }
+        return;
       }
 
       final file = await ReportService.saveReportFile(bytes, fileName);
@@ -344,6 +385,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(Icons.add_to_drive_rounded, color: AppColors.info),
+              title: const Text('Guardar PDF en Google Drive'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportPdf(shareDirectly: false, saveToDrive: true);
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.share_rounded, color: AppColors.primary),
               title: const Text('Guardar y compartir PDF (WhatsApp / Correo)'),
               onTap: () {
@@ -357,6 +406,38 @@ class _ReportsScreenState extends State<ReportsScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 _exportPdf(shareDirectly: false);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showDriveReportOptions() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf_rounded,
+                  color: Color(0xFFC62828)),
+              title: const Text('Guardar este reporte en PDF en Google Drive'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportPdf(shareDirectly: false, saveToDrive: true);
+              },
+            ),
+            ListTile(
+              leading:
+                  const Icon(Icons.table_chart_rounded, color: AppColors.primary),
+              title: const Text('Guardar este reporte en Excel (.xlsx) en Google Drive'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportExcel(saveToDrive: true);
               },
             ),
           ],
@@ -620,7 +701,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Botones claros de Exportación PDF y Excel (.xlsx)
+        // Botones claros de Exportación PDF, Excel (.xlsx) y Google Drive
         Row(
           children: [
             Expanded(
@@ -639,12 +720,25 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF1B5E20),
                 ),
-                onPressed: _exporting ? null : _exportExcel,
+                onPressed: _exporting ? null : () => _exportExcel(),
                 icon: const Icon(Icons.table_chart_rounded),
                 label: const Text('Exportar Excel'),
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.info,
+              backgroundColor: Colors.white,
+            ),
+            onPressed: _exporting ? null : _showDriveReportOptions,
+            icon: const Icon(Icons.add_to_drive_rounded, size: 20),
+            label: const Text('Guardar reporte en Google Drive (PDF / Excel)'),
+          ),
         ),
         if (_exporting) ...[
           const SizedBox(height: 10),

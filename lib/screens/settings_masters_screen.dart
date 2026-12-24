@@ -841,7 +841,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.3.1 • Offline-First SQLite + Google Drive\nGestión de Kardex agrícola con calculadora de pesaje, fotos ampliables de productos y guías/solicitudes, control de firmas y despachos, deudas, reportes PDF / Excel y sincronización con Google Drive.',
+                  'Versión 1.4.0 • Offline-First SQLite + Google Drive\nGestión de Kardex agrícola con salidas por presentaciones enteras o peso/volumen, doble foto de Guía y Factura, calculadora de pesaje, fotos ampliables, control de firmas y despachos, deudas, reportes PDF / Excel y sincronización con Google Drive.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),

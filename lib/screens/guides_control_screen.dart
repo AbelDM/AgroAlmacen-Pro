@@ -12,10 +12,8 @@ import '../theme/app_theme.dart';
 import '../widgets/image_viewer_screen.dart';
 
 /// Centro de Control de Guías, Firmas, Fotos de Documentos y Estado de Despachos.
-/// Responde de un vistazo:
-/// - ¿Cuántas guías de proveedor he recibido y cuántas ya firmé / faltan firmar?
-/// - ¿Qué salidas se despacharon con éxito, cuáles faltan despachar y cuáles tienen deuda?
-/// - Fotos ampliables de guías, facturas y solicitudes.
+/// Soporta doble foto en Ingresos (Guía de Remisión y/o Factura del Proveedor)
+/// y foto de solicitud en Salidas (sin requerir Nro. Comprobante en salidas a fundos).
 class GuidesControlScreen extends StatefulWidget {
   final VoidCallback? onDataChanged;
   final VoidCallback? onOpenDebts;
@@ -98,7 +96,6 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
       searchQuery: _searchCtrl.text,
     );
 
-    // Excluir registros de stock_inicial cuando el filtro es 'todos' / 'sin_firmar' / 'firmadas'
     final filteredList = list.where((m) => !m.isInitialStock).toList();
 
     if (mounted) {
@@ -121,13 +118,14 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     await _load();
     widget.onDataChanged?.call();
     if (mounted) {
+      final ref = m.hasVoucherNumber ? 'Guía ${m.voucherNumber}' : m.productName;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: nextSigned ? AppColors.primary : AppColors.warning,
           content: Text(
             nextSigned
-                ? 'Guía ${m.voucherNumber} marcada como FIRMADA.'
-                : 'Guía ${m.voucherNumber} marcada como SIN FIRMAR.',
+                ? '$ref marcada como FIRMADA.'
+                : '$ref marcada como SIN FIRMAR.',
           ),
         ),
       );
@@ -176,8 +174,8 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                 nextStatus == 'despachado' ? AppColors.primary : AppColors.info,
             content: Text(
               nextStatus == 'despachado'
-                  ? 'Salida (Guía ${m.voucherNumber}) marcada como DESPACHADA CON ÉXITO.'
-                  : 'Salida (Guía ${m.voucherNumber}) marcada como PENDIENTE DE DESPACHO.',
+                  ? 'Salida de ${m.productName} marcada como DESPACHADA CON ÉXITO.'
+                  : 'Salida de ${m.productName} marcada como PENDIENTE DE DESPACHO.',
             ),
           ),
         );
@@ -194,11 +192,16 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     }
   }
 
-  Future<void> _attachOrViewPhoto(KardexMovement m) async {
+  Future<void> _attachOrViewPhoto(
+    KardexMovement m, {
+    required bool isInvoice,
+  }) async {
     if (m.id == null) return;
-    final hasFile = m.documentPhotoPath != null &&
-        m.documentPhotoPath!.isNotEmpty &&
-        File(m.documentPhotoPath!).existsSync();
+    final path = isInvoice ? m.invoicePhotoPath : m.documentPhotoPath;
+    final hasFile = path != null && path.isNotEmpty && File(path).existsSync();
+    final label = isInvoice
+        ? 'Factura del proveedor'
+        : (m.isSupplierEntry ? 'Guía de Remisión' : 'Documento de solicitud');
 
     await showModalBottomSheet<void>(
       context: context,
@@ -210,44 +213,59 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
             if (hasFile)
               ListTile(
                 leading: const Icon(Icons.zoom_in_rounded, color: AppColors.info),
-                title: const Text('Ver foto ampliada'),
+                title: Text('Ver $label ampliada'),
                 onTap: () {
                   Navigator.pop(ctx);
                   ImageViewerScreen.show(
                     context,
-                    imagePath: m.documentPhotoPath!,
-                    title: '${m.documentTypeLabel} • ${m.voucherNumber}',
+                    imagePath: path,
+                    title: '$label${m.hasVoucherNumber ? ' • ${m.voucherNumber}' : ''}',
                     subtitle: '${m.productName} • ${Formatters.dateDisplay(m.date)}',
                   );
                 },
               ),
             ListTile(
               leading: const Icon(Icons.camera_alt_rounded, color: AppColors.primary),
-              title: Text(hasFile ? 'Tomar nueva foto con cámara' : 'Tomar foto con cámara'),
+              title: Text(hasFile ? 'Tomar nueva foto ($label)' : 'Tomar foto ($label)'),
               onTap: () async {
                 Navigator.pop(ctx);
-                await _savePhotoForMovement(m, ImageSource.camera);
+                await _savePhotoForMovement(
+                  m,
+                  ImageSource.camera,
+                  isInvoice: isInvoice,
+                );
               },
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_outlined, color: AppColors.primary),
-              title: const Text('Elegir foto de galería'),
+              title: Text('Elegir $label de galería'),
               onTap: () async {
                 Navigator.pop(ctx);
-                await _savePhotoForMovement(m, ImageSource.gallery);
+                await _savePhotoForMovement(
+                  m,
+                  ImageSource.gallery,
+                  isInvoice: isInvoice,
+                );
               },
             ),
             if (hasFile)
               ListTile(
                 leading: const Icon(Icons.delete_outline, color: AppColors.danger),
-                title: const Text('Quitar foto adjunta',
-                    style: TextStyle(color: AppColors.danger)),
+                title: Text('Quitar foto de $label',
+                    style: const TextStyle(color: AppColors.danger)),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  await DatabaseHelper.instance.updateMovementDocumentPhoto(
-                    movementId: m.id!,
-                    photoPath: null,
-                  );
+                  if (isInvoice) {
+                    await DatabaseHelper.instance.updateMovementInvoicePhoto(
+                      movementId: m.id!,
+                      invoicePhotoPath: null,
+                    );
+                  } else {
+                    await DatabaseHelper.instance.updateMovementDocumentPhoto(
+                      movementId: m.id!,
+                      photoPath: null,
+                    );
+                  }
                   await _load();
                   widget.onDataChanged?.call();
                 },
@@ -260,18 +278,28 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
 
   Future<void> _savePhotoForMovement(
     KardexMovement m,
-    ImageSource source,
-  ) async {
+    ImageSource source, {
+    required bool isInvoice,
+  }) async {
     try {
       final path = await ImageService.pickAndSaveDocumentImage(
         source,
-        prefix: m.isSupplierEntry ? 'guia_prov' : 'solicitud',
+        prefix: isInvoice
+            ? 'factura_prov'
+            : (m.isSupplierEntry ? 'guia_prov' : 'solicitud'),
       );
       if (path != null && m.id != null) {
-        await DatabaseHelper.instance.updateMovementDocumentPhoto(
-          movementId: m.id!,
-          photoPath: path,
-        );
+        if (isInvoice) {
+          await DatabaseHelper.instance.updateMovementInvoicePhoto(
+            movementId: m.id!,
+            invoicePhotoPath: path,
+          );
+        } else {
+          await DatabaseHelper.instance.updateMovementDocumentPhoto(
+            movementId: m.id!,
+            photoPath: path,
+          );
+        }
         await _load();
         widget.onDataChanged?.call();
       }
@@ -297,44 +325,40 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
           if (s != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Column(
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _miniStat(
-                          title: 'Guías Recibidas',
-                          value: '${s.totalReceivedGuides}',
-                          detail:
-                              '${s.signedReceivedGuides} firmadas • ${s.unsignedReceivedGuides} sin firmar',
-                          color: s.unsignedReceivedGuides > 0
-                              ? AppColors.warning
-                              : AppColors.primary,
-                          icon: Icons.receipt_long_rounded,
-                          onTap: () {
-                            setState(() => _filter = 'guias_recibidas');
-                            _load();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _miniStat(
-                          title: 'Salidas / Despachos',
-                          value: '${s.totalExitRequests}',
-                          detail:
-                              '${s.dispatchedExits} OK • ${s.exitsWithDebt} con deuda',
-                          color: s.exitsWithDebt > 0
-                              ? AppColors.danger
-                              : AppColors.primary,
-                          icon: Icons.local_shipping_outlined,
-                          onTap: () {
-                            setState(() => _filter = 'salidas');
-                            _load();
-                          },
-                        ),
-                      ),
-                    ],
+                  Expanded(
+                    child: _miniStat(
+                      title: 'Guías Recibidas',
+                      value: '${s.totalReceivedGuides}',
+                      detail:
+                          '${s.signedReceivedGuides} firmadas • ${s.unsignedReceivedGuides} sin firmar',
+                      color: s.unsignedReceivedGuides > 0
+                          ? AppColors.warning
+                          : AppColors.primary,
+                      icon: Icons.receipt_long_rounded,
+                      onTap: () {
+                        setState(() => _filter = 'guias_recibidas');
+                        _load();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _miniStat(
+                      title: 'Salidas / Despachos',
+                      value: '${s.totalExitRequests}',
+                      detail:
+                          '${s.dispatchedExits} OK • ${s.exitsWithDebt} con deuda',
+                      color: s.exitsWithDebt > 0
+                          ? AppColors.danger
+                          : AppColors.primary,
+                      icon: Icons.local_shipping_outlined,
+                      onTap: () {
+                        setState(() => _filter = 'salidas');
+                        _load();
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -483,11 +507,54 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     );
   }
 
+  Widget _photoThumb(String path, String title, String subtitle) {
+    return GestureDetector(
+      onTap: () => ImageViewerScreen.show(
+        context,
+        imagePath: path,
+        title: title,
+        subtitle: subtitle,
+      ),
+      child: Stack(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.file(
+              File(path),
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+            ),
+          ),
+          Positioned(
+            right: 2,
+            bottom: 2,
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: const Icon(Icons.zoom_in_rounded,
+                  size: 12, color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildGuideCard(KardexMovement m) {
-    final hasPhoto = m.documentPhotoPath != null &&
+    final hasGuidePhoto = m.documentPhotoPath != null &&
         m.documentPhotoPath!.isNotEmpty &&
         File(m.documentPhotoPath!).existsSync();
+    final hasInvoicePhoto = m.invoicePhotoPath != null &&
+        m.invoicePhotoPath!.isNotEmpty &&
+        File(m.invoicePhotoPath!).existsSync();
     final isEntry = m.isSupplierEntry;
+    final headerTitle = m.hasVoucherNumber
+        ? 'Guía ${m.voucherNumber}'
+        : (isEntry ? 'Ingreso sin Nro.' : 'Salida → ${m.originDestination}');
 
     return Card(
       child: Padding(
@@ -498,40 +565,25 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (hasPhoto)
-                  GestureDetector(
-                    onTap: () => ImageViewerScreen.show(
-                      context,
-                      imagePath: m.documentPhotoPath!,
-                      title: '${m.documentTypeLabel} • ${m.voucherNumber}',
-                      subtitle: '${m.productName} • ${Formatters.dateDisplay(m.date)}',
-                    ),
-                    child: Stack(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Image.file(
-                            File(m.documentPhotoPath!),
-                            width: 58,
-                            height: 58,
-                            fit: BoxFit.cover,
-                          ),
+                if (hasGuidePhoto || hasInvoicePhoto)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (hasGuidePhoto)
+                        _photoThumb(
+                          m.documentPhotoPath!,
+                          isEntry ? 'Guía de Remisión' : 'Documento de Solicitud',
+                          '${m.productName} • ${Formatters.dateDisplay(m.date)}',
                         ),
-                        Positioned(
-                          right: 2,
-                          bottom: 2,
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                            child: const Icon(Icons.zoom_in_rounded,
-                                size: 12, color: Colors.white),
-                          ),
+                      if (hasGuidePhoto && hasInvoicePhoto)
+                        const SizedBox(width: 6),
+                      if (hasInvoicePhoto)
+                        _photoThumb(
+                          m.invoicePhotoPath!,
+                          'Factura del Proveedor',
+                          '${m.productName} • ${Formatters.dateDisplay(m.date)}',
                         ),
-                      ],
-                    ),
+                    ],
                   )
                 else
                   Container(
@@ -559,11 +611,12 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                         children: [
                           Expanded(
                             child: Text(
-                              'Guía ${m.voucherNumber}',
+                              headerTitle,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 15,
                               ),
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           Text(
@@ -596,7 +649,7 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            // Insignias de estado (Firma + Despacho/Deuda + Foto)
+            // Insignias de estado (Firma + Despacho/Deuda + Fotos)
             Wrap(
               spacing: 6,
               runSpacing: 6,
@@ -632,12 +685,19 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                             ? Icons.check_circle_rounded
                             : Icons.schedule_rounded),
                   ),
-                if (hasPhoto)
+                if (hasGuidePhoto)
                   _statusBadge(
-                    label: 'Foto adjunta',
+                    label: isEntry ? 'Foto Guía' : 'Foto Solicitud',
                     color: AppColors.info,
                     bgColor: AppColors.infoContainer,
                     icon: Icons.photo_camera_outlined,
+                  ),
+                if (hasInvoicePhoto)
+                  _statusBadge(
+                    label: 'Foto Factura',
+                    color: AppColors.info,
+                    bgColor: AppColors.infoContainer,
+                    icon: Icons.receipt_outlined,
                   ),
               ],
             ),
@@ -691,13 +751,33 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
-                  onPressed: () => _attachOrViewPhoto(m),
+                  onPressed: () => _attachOrViewPhoto(m, isInvoice: false),
                   icon: Icon(
-                    hasPhoto ? Icons.image_outlined : Icons.add_a_photo_outlined,
+                    hasGuidePhoto
+                        ? Icons.image_outlined
+                        : Icons.add_a_photo_outlined,
                     size: 16,
                   ),
-                  label: Text(hasPhoto ? 'Ver / Cambiar foto' : 'Tomar foto'),
+                  label: Text(
+                    isEntry
+                        ? (hasGuidePhoto ? 'Guía ✓' : 'Foto Guía')
+                        : (hasGuidePhoto ? 'Ver / Cambiar foto' : 'Tomar foto'),
+                  ),
                 ),
+                if (isEntry)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => _attachOrViewPhoto(m, isInvoice: true),
+                    icon: Icon(
+                      hasInvoicePhoto
+                          ? Icons.receipt_rounded
+                          : Icons.receipt_long_outlined,
+                      size: 16,
+                    ),
+                    label: Text(hasInvoicePhoto ? 'Factura ✓' : 'Foto Factura'),
+                  ),
               ],
             ),
           ],

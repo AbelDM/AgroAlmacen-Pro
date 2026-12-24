@@ -39,13 +39,48 @@ class UnitConverter {
     return const ['kg', 'g'];
   }
 
-  /// Convierte una cantidad ingresada en una salida (`kg`, `g`, `L`, `mL`)
+  /// Unidades de salida incluyendo la presentación entera del producto (ej. Saco, Bolsa, Bidón, Caja).
+  static List<String> allowedExitUnitsWithPresentation(
+    String baseUnit,
+    String presentation,
+  ) {
+    return [presentation, ...allowedExitUnits(baseUnit)];
+  }
+
+  /// Indica si la unidad seleccionada corresponde a una presentación entera (Saco, Bolsa, Caja, Bidón).
+  static bool isPresentationUnit(String unit) {
+    final u = unit.trim().toLowerCase();
+    return u == 'saco' ||
+        u == 'sacos' ||
+        u == 'bolsa' ||
+        u == 'bolsas' ||
+        u == 'caja' ||
+        u == 'cajas' ||
+        u == 'bidón' ||
+        u == 'bidon' ||
+        u == 'bidones';
+  }
+
+  /// Convierte una cantidad ingresada en una salida (`kg`, `g`, `L`, `mL`, o presentación entera)
   /// a la unidad base del producto (`kg` o `L`).
   static double toBaseUnit({
     required double inputQuantity,
     required String inputUnit,
     required String productBaseUnit,
+    double? unitWeightInBase,
   }) {
+    if (isPresentationUnit(inputUnit)) {
+      if (unitWeightInBase == null || unitWeightInBase <= 0) {
+        throw ArgumentError(
+          'Se requiere el peso/volumen unitario del producto para convertir "$inputUnit".',
+        );
+      }
+      return packagesToBase(
+        packageCount: inputQuantity,
+        unitWeightInBase: unitWeightInBase,
+      );
+    }
+
     final u = inputUnit.trim().toLowerCase();
     if (productBaseUnit == 'kg') {
       if (u == 'g' || u == 'gr' || u == 'gramos') {

@@ -100,7 +100,7 @@ class ReportService {
           : '-';
       return [
         Formatters.dateDisplay(m.date),
-        _pdfSafe(m.voucherNumber),
+        _pdfSafe(m.hasVoucherNumber ? m.voucherNumber : '-'),
         _pdfSafe(m.productName),
         _pdfSafe(m.partnerName),
         _pdfSafe(entryStr),
@@ -519,7 +519,7 @@ class ReportService {
 
       sheet.appendRow([
         TextCellValue(Formatters.dateDisplay(m.date)),
-        TextCellValue(m.voucherNumber),
+        TextCellValue(m.hasVoucherNumber ? m.voucherNumber : '-'),
         TextCellValue(m.productName),
         TextCellValue(m.productCategory),
         TextCellValue(m.partnerName),

@@ -29,7 +29,7 @@ class UpdateInfo {
 class UpdateService {
   static const String _repoOwner = 'AbelDM';
   static const String _repoName = 'AgroAlmacen-Pro';
-  static const String fallbackVersion = '1.3.1';
+  static const String fallbackVersion = '1.4.0';
   static const MethodChannel _channel =
       MethodChannel('com.agroalmacen.agro_almacen_pro/updater');
 

@@ -302,30 +302,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
 
           // Accesos directos de operación diaria (Ayudante de Almacén y Super Admin)
+          // Salida primero y más notoria por ser la operación más frecuente en almacén
           if (canRegister) ...[
             Row(
               children: [
                 Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      minimumSize: const Size(0, 54),
-                    ),
-                    onPressed: () => _openMovement('ingreso'),
-                    icon: const Icon(Icons.add_circle_outline_rounded, size: 22),
-                    label: const Text('+ Ingreso'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
+                  flex: 3,
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFFB71C1C),
-                      minimumSize: const Size(0, 54),
+                      minimumSize: const Size(0, 58),
+                      elevation: 3,
                     ),
                     onPressed: () => _openMovement('salida'),
-                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 22),
-                    label: const Text('- Salida'),
+                    icon: const Icon(Icons.outbox_rounded, size: 24),
+                    label: const Text(
+                      '- SALIDA',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      minimumSize: const Size(0, 58),
+                    ),
+                    onPressed: () => _openMovement('ingreso'),
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
+                    label: const Text('+ Ingreso'),
                   ),
                 ),
               ],

@@ -331,21 +331,23 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               Row(
                                 children: [
                                   Expanded(
-                                    child: ElevatedButton.icon(
-                                      onPressed: () => _openMovement('ingreso'),
-                                      icon: const Icon(Icons.add_rounded),
-                                      label: const Text('Ingreso'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
+                                    flex: 3,
                                     child: ElevatedButton.icon(
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: const Color(0xFFB71C1C),
                                       ),
                                       onPressed: () => _openMovement('salida'),
-                                      icon: const Icon(Icons.remove_rounded),
-                                      label: const Text('Salida'),
+                                      icon: const Icon(Icons.outbox_rounded),
+                                      label: const Text('- SALIDA'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    flex: 2,
+                                    child: ElevatedButton.icon(
+                                      onPressed: () => _openMovement('ingreso'),
+                                      icon: const Icon(Icons.add_rounded),
+                                      label: const Text('+ Ingreso'),
                                     ),
                                   ),
                                 ],
@@ -392,6 +394,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final accent = m.isInitialStock
         ? AppColors.info
         : (isEntry ? AppColors.primary : AppColors.danger);
+
+    final subtitleLeft = isEntry && m.entryPackages != null
+        ? '(${Formatters.packages(m.entryPackages!, m.productPresentation)})${m.hasVoucherNumber ? ' • Guía: ${m.voucherNumber}' : ''}'
+        : (m.hasVoucherNumber
+            ? 'Guía: ${m.voucherNumber}'
+            : (m.exitInputQty != null &&
+                    m.exitInputUnit != null &&
+                    m.exitInputUnit != m.productBaseUnit
+                ? '(${Formatters.qtyWithUnit(m.exitInputQty!, m.exitInputUnit!)})'
+                : 'Despacho a ${m.originDestination}'));
 
     return Card(
       child: Padding(
@@ -442,12 +454,14 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  isEntry && m.entryPackages != null
-                      ? '(${Formatters.packages(m.entryPackages!, m.productPresentation)}) • Guía: ${m.voucherNumber}'
-                      : 'Guía: ${m.voucherNumber}',
-                  style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                Expanded(
+                  child: Text(
+                    subtitleLeft,
+                    style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   'Saldo: ${Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit)}',
                   style: const TextStyle(

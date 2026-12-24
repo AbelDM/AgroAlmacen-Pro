@@ -51,9 +51,8 @@ enum UserRole {
   bool get canManageMasters =>
       this == UserRole.superAdmin || this == UserRole.warehouseManager;
 
-  /// Exportar copia de seguridad local.
-  bool get canExportBackup =>
-      this == UserRole.superAdmin || this == UserRole.warehouseManager;
+  /// Exportar copia de seguridad local y sincronizar con Google Drive.
+  bool get canExportBackup => true;
 
   /// Restaurar / sobrescribir toda la base de datos desde backup (solo Super Admin).
   bool get canRestoreBackup => this == UserRole.superAdmin;
@@ -85,11 +84,11 @@ enum UserRole {
   String get permissionsSummary {
     switch (this) {
       case UserRole.superAdmin:
-        return 'Acceso total: usuarios de todos los roles, stock inicial, ingresos/salidas, catálogo, deudas, reportes, maestros y respaldos.';
+        return 'Acceso total: usuarios de todos los roles, stock inicial, salidas/ingresos, catálogo, deudas, reportes, maestros y Google Drive.';
       case UserRole.warehouseManager:
-        return 'Registra por única vez el stock inicial (por peso total), gestiona el catálogo y maestros, consulta/genera reportes y crea Ayudantes de Almacén.';
+        return 'Registra por única vez el stock inicial (por peso total), gestiona el catálogo y maestros, consulta/genera reportes, sincroniza con Google Drive y crea Ayudantes de Almacén.';
       case UserRole.warehouseAssistant:
-        return 'Registra ingresos y salidas de productos a partir del stock actual, atiende entregas pendientes y consulta/genera reportes PDF y Excel.';
+        return 'Registra salidas e ingresos de productos a partir del stock actual, atiende entregas pendientes, genera reportes PDF/Excel y sincroniza sus movimientos y reportes con Google Drive.';
     }
   }
 }

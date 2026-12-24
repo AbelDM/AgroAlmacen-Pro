@@ -25,7 +25,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 5;
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -64,9 +64,20 @@ class DatabaseHelper {
           if (oldVersion < 4) {
             await _migrateV3ToV4(db);
           }
+          if (oldVersion < 5) {
+            await _migrateV4ToV5(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _migrateV4ToV5(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(movements)');
+    final colNames = cols.map((c) => c['name'] as String).toSet();
+    if (!colNames.contains('invoice_photo_path')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN invoice_photo_path TEXT');
+    }
   }
 
   Future<void> _migrateV2ToV3(Database db) async {
@@ -233,6 +244,7 @@ class DatabaseHelper {
         created_by_user TEXT,
         created_at TEXT NOT NULL,
         document_photo_path TEXT,
+        invoice_photo_path TEXT,
         document_type TEXT,
         dispatch_status TEXT NOT NULL DEFAULT 'despachado',
         dispatched_at TEXT,
@@ -527,6 +539,7 @@ class DatabaseHelper {
 
   /// Registra un INGRESO en unidades de presentación (sacos, bolsas, cajas, bidones).
   /// Convierte automáticamente a la unidad base (kg o L) y actualiza el saldo.
+  /// Permite adjuntar foto de Guía de Remisión, foto de Factura o ambas.
   Future<MovementResult> recordEntry({
     required int productId,
     required String date,
@@ -538,6 +551,7 @@ class DatabaseHelper {
     String? notes,
     String? createdByUser,
     String? documentPhotoPath,
+    String? invoicePhotoPath,
     String? documentType,
     bool isSigned = false,
   }) async {
@@ -549,6 +563,19 @@ class DatabaseHelper {
     final now = DateTime.now().toIso8601String();
     final cleanActor =
         createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
+    final cleanDocPhoto = documentPhotoPath?.trim().isEmpty == true
+        ? null
+        : documentPhotoPath?.trim();
+    final cleanInvoicePhoto = invoicePhotoPath?.trim().isEmpty == true
+        ? null
+        : invoicePhotoPath?.trim();
+
+    String resolvedDocType = documentType ?? 'guia_proveedor';
+    if (cleanDocPhoto != null && cleanInvoicePhoto != null) {
+      resolvedDocType = 'guia_y_factura';
+    } else if (cleanDocPhoto == null && cleanInvoicePhoto != null) {
+      resolvedDocType = 'factura_proveedor';
+    }
 
     return db.transaction((txn) async {
       final prodRows = await txn.query(
@@ -588,10 +615,9 @@ class DatabaseHelper {
         'debt_id': null,
         'created_by_user': cleanActor,
         'created_at': now,
-        'document_photo_path': documentPhotoPath?.trim().isEmpty == true
-            ? null
-            : documentPhotoPath?.trim(),
-        'document_type': documentType ?? 'guia_proveedor',
+        'document_photo_path': cleanDocPhoto,
+        'invoice_photo_path': cleanInvoicePhoto,
+        'document_type': resolvedDocType,
         'dispatch_status': 'recibido',
         'dispatched_at': null,
         'dispatched_by': null,
@@ -622,14 +648,16 @@ class DatabaseHelper {
     });
   }
 
-  /// Registra una SALIDA en peso/volumen total (kg, g, L o mL).
+  /// Registra una SALIDA en presentaciones enteras (sacos, bolsas, bidones, cajas)
+  /// o en peso/volumen total (kg, g, L o mL).
+  /// El Nro. de comprobante es opcional porque las salidas van a fundos internos.
   /// Si el stock disponible es menor a lo solicitado, despacha lo disponible
   /// (dejando saldo físico en 0) y registra automáticamente la Deuda / Pendiente
   /// por la diferencia faltante.
   Future<MovementResult> recordExit({
     required int productId,
     required String date,
-    required String voucherNumber,
+    String voucherNumber = '',
     required String partnerName,
     required double inputQuantity,
     required String inputUnit,
@@ -651,6 +679,7 @@ class DatabaseHelper {
     final now = DateTime.now().toIso8601String();
     final cleanActor =
         createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
+    final cleanVoucher = voucherNumber.trim();
 
     return db.transaction((txn) async {
       final prodRows = await txn.query(
@@ -668,6 +697,7 @@ class DatabaseHelper {
         inputQuantity: inputQuantity,
         inputUnit: inputUnit,
         productBaseUnit: product.baseUnit,
+        unitWeightInBase: product.unitWeightInBase,
       );
 
       final available =
@@ -701,7 +731,7 @@ class DatabaseHelper {
       final movId = await txn.insert('movements', {
         'product_id': productId,
         'date': date,
-        'voucher_number': voucherNumber.trim(),
+        'voucher_number': cleanVoucher,
         'partner_name': partnerName.trim(),
         'movement_type': 'salida',
         'entry_packages': null,
@@ -720,6 +750,7 @@ class DatabaseHelper {
         'document_photo_path': documentPhotoPath?.trim().isEmpty == true
             ? null
             : documentPhotoPath?.trim(),
+        'invoice_photo_path': null,
         'document_type': documentType ?? 'solicitud_despacho',
         'dispatch_status': initialDispatchStatus,
         'dispatched_at': initialDispatchStatus == 'despachado' ? now : null,
@@ -1100,7 +1131,7 @@ class DatabaseHelper {
     }
     if (onlyWithPhoto) {
       whereParts.add(
-        "m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != ''",
+        "((m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != '') OR (m.invoice_photo_path IS NOT NULL AND TRIM(m.invoice_photo_path) != ''))",
       );
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
@@ -1205,26 +1236,72 @@ class DatabaseHelper {
     );
   }
 
-  /// Adjunta o reemplaza la foto de la guía/factura o documento de solicitud.
+  /// Adjunta o reemplaza la foto de la guía de remisión (o solicitud en salidas).
   Future<void> updateMovementDocumentPhoto({
     required int movementId,
     String? photoPath,
     String? documentType,
   }) async {
     final db = await database;
-    final values = <String, Object?>{
-      'document_photo_path':
-          (photoPath == null || photoPath.trim().isEmpty) ? null : photoPath.trim(),
-    };
-    if (documentType != null && documentType.trim().isNotEmpty) {
-      values['document_type'] = documentType.trim();
-    }
-    await db.update(
+    final cleanPath =
+        (photoPath == null || photoPath.trim().isEmpty) ? null : photoPath.trim();
+    final rows = await db.query(
       'movements',
-      values,
+      columns: ['movement_type', 'invoice_photo_path'],
       where: 'id = ?',
       whereArgs: [movementId],
+      limit: 1,
     );
+    String? resolvedType = documentType;
+    if (resolvedType == null && rows.isNotEmpty && rows.first['movement_type'] == 'ingreso') {
+      final hasInv = ((rows.first['invoice_photo_path'] as String?) ?? '').trim().isNotEmpty;
+      if (cleanPath != null && hasInv) {
+        resolvedType = 'guia_y_factura';
+      } else if (cleanPath == null && hasInv) {
+        resolvedType = 'factura_proveedor';
+      } else {
+        resolvedType = 'guia_proveedor';
+      }
+    }
+    final values = <String, Object?>{'document_photo_path': cleanPath};
+    if (resolvedType != null && resolvedType.trim().isNotEmpty) {
+      values['document_type'] = resolvedType.trim();
+    }
+    await db.update('movements', values, where: 'id = ?', whereArgs: [movementId]);
+  }
+
+  /// Adjunta o reemplaza la foto de la factura del proveedor en un ingreso (segunda foto).
+  Future<void> updateMovementInvoicePhoto({
+    required int movementId,
+    String? invoicePhotoPath,
+  }) async {
+    final db = await database;
+    final cleanPath = (invoicePhotoPath == null || invoicePhotoPath.trim().isEmpty)
+        ? null
+        : invoicePhotoPath.trim();
+    final rows = await db.query(
+      'movements',
+      columns: ['movement_type', 'document_photo_path'],
+      where: 'id = ?',
+      whereArgs: [movementId],
+      limit: 1,
+    );
+    String? resolvedType;
+    if (rows.isNotEmpty && rows.first['movement_type'] == 'ingreso') {
+      final hasGuide = ((rows.first['document_photo_path'] as String?) ?? '').trim().isNotEmpty;
+      if (hasGuide && cleanPath != null) {
+        resolvedType = 'guia_y_factura';
+      } else if (cleanPath != null) {
+        resolvedType = 'factura_proveedor';
+      } else {
+        resolvedType = 'guia_proveedor';
+      }
+    }
+    final values = <String, Object?>{'invoice_photo_path': cleanPath};
+    if (resolvedType != null) {
+      values['document_type'] = resolvedType;
+    }
+    await db.update('movements', values, where: 'id = ?', whereArgs: [movementId]);
   }
 
   /// Resumen rápido de guías recibidas, firmadas, salidas despachadas y con deuda.
@@ -1244,7 +1321,8 @@ class DatabaseHelper {
                   AND (d.id IS NULL OR d.status = 'saldado') THEN 1 ELSE 0 END) AS pending_exits,
         SUM(CASE WHEN m.movement_type = 'salida'
                   AND (m.dispatch_status = 'con_deuda' OR (d.id IS NOT NULL AND d.status != 'saldado')) THEN 1 ELSE 0 END) AS debt_exits,
-        SUM(CASE WHEN m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != '' THEN 1 ELSE 0 END) AS with_photo
+        SUM(CASE WHEN (m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != '')
+                   OR (m.invoice_photo_path IS NOT NULL AND TRIM(m.invoice_photo_path) != '') THEN 1 ELSE 0 END) AS with_photo
       FROM movements m
       LEFT JOIN debts d ON d.id = m.debt_id
       WHERE m.movement_type IN ('ingreso', 'salida')
@@ -1820,15 +1898,17 @@ class DatabaseHelper {
         }
       }
       for (final row in movements) {
-        final docPath = row['document_photo_path'] as String?;
-        if (docPath != null && docPath.isNotEmpty) {
-          final b64 = await ImageService.encodeImageToBase64(docPath);
-          if (b64 != null) {
-            embeddedPhotos[docPath] = {
-              'folder': 'document_photos',
-              'name': p.basename(docPath),
-              'data': b64,
-            };
+        for (final col in const ['document_photo_path', 'invoice_photo_path']) {
+          final docPath = row[col] as String?;
+          if (docPath != null && docPath.isNotEmpty) {
+            final b64 = await ImageService.encodeImageToBase64(docPath);
+            if (b64 != null) {
+              embeddedPhotos[docPath] = {
+                'folder': 'document_photos',
+                'name': p.basename(docPath),
+                'data': b64,
+              };
+            }
           }
         }
       }
@@ -1901,7 +1981,7 @@ class DatabaseHelper {
       Future<void> insertRows(
         String table,
         dynamic list, {
-        String? photoColumn,
+        List<String> photoColumns = const [],
       }) async {
         if (list is! List) return;
         final colInfo = await txn.rawQuery('PRAGMA table_info($table)');
@@ -1915,10 +1995,12 @@ class DatabaseHelper {
                 filtered[kv.key] = kv.value;
               }
             }
-            if (photoColumn != null && filtered[photoColumn] is String) {
-              final oldPath = filtered[photoColumn] as String;
-              if (remappedPaths.containsKey(oldPath)) {
-                filtered[photoColumn] = remappedPaths[oldPath];
+            for (final photoColumn in photoColumns) {
+              if (filtered[photoColumn] is String) {
+                final oldPath = filtered[photoColumn] as String;
+                if (remappedPaths.containsKey(oldPath)) {
+                  filtered[photoColumn] = remappedPaths[oldPath];
+                }
               }
             }
             await txn.insert(table, filtered);
@@ -1929,11 +2011,15 @@ class DatabaseHelper {
       if (decoded['users'] is List && (decoded['users'] as List).isNotEmpty) {
         await insertRows('users', decoded['users']);
       }
-      await insertRows('products', decoded['products'], photoColumn: 'photo_path');
+      await insertRows(
+        'products',
+        decoded['products'],
+        photoColumns: const ['photo_path'],
+      );
       await insertRows(
         'movements',
         decoded['movements'],
-        photoColumn: 'document_photo_path',
+        photoColumns: const ['document_photo_path', 'invoice_photo_path'],
       );
       await insertRows('debts', decoded['debts']);
       await insertRows('partners', decoded['partners']);

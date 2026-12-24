@@ -3,12 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../database/database_helper.dart';
 import '../models/app_user.dart';
 import '../services/auth_service.dart';
-import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'catalog_screen.dart';
 import 'dashboard_screen.dart';
 import 'debts_screen.dart';
+import 'drive_sync_screen.dart';
 import 'guides_control_screen.dart';
 import 'kardex_screen.dart';
 import 'reports_screen.dart';
@@ -325,41 +325,18 @@ class _HomeShellState extends State<HomeShell> {
                 leading: const Icon(Icons.add_to_drive_rounded, color: AppColors.info),
                 title: const Text('Sincronizar con Google Drive'),
                 subtitle: const Text(
-                  'Respaldo en la nube con fotos y datos',
+                  'Guardar movimientos, fotos y reportes PDF/Excel',
                   style: TextStyle(fontSize: 12),
                 ),
-                onTap: () async {
+                onTap: () {
                   Navigator.pop(ctx);
-                  if (user.role.canManageMasters) {
-                    _openSettings(initialTabIndex: 3);
-                  } else {
-                    final messenger = ScaffoldMessenger.of(context);
-                    messenger.showSnackBar(
-                      const SnackBar(
-                        content: Text('Preparando respaldo para Google Drive...'),
-                      ),
-                    );
-                    try {
-                      final res = await DriveSyncService.syncNow();
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          backgroundColor: res.completed
-                              ? AppColors.primary
-                              : AppColors.textSecondary,
-                          content: Text(res.message),
-                        ),
-                      );
-                    } catch (e) {
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          backgroundColor: AppColors.danger,
-                          content: Text('Error al sincronizar con Drive: $e'),
-                        ),
-                      );
-                    }
-                  }
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          DriveSyncScreen(onDataChanged: _triggerGlobalRefresh),
+                    ),
+                  );
                 },
               ),
               if (user.role.canManageMasters)
@@ -433,6 +410,16 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Future<void> _openDriveSync() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DriveSyncScreen(onDataChanged: _triggerGlobalRefresh),
+      ),
+    );
+    _triggerGlobalRefresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = _user;
@@ -443,9 +430,7 @@ class _HomeShellState extends State<HomeShell> {
         onDataChanged: _triggerGlobalRefresh,
         onNavigateTab: _navigateToTab,
         onOpenUsers: user.role.canManageUsers ? _openUsers : null,
-        onOpenDriveSync: user.role.canManageMasters
-            ? () => _openSettings(initialTabIndex: 3)
-            : null,
+        onOpenDriveSync: _openDriveSync,
       ),
       CatalogScreen(
         refreshToken: _refreshToken,

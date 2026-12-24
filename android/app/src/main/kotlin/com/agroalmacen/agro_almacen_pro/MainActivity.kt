@@ -14,9 +14,11 @@ class MainActivity : FlutterActivity() {
 
     private val reqCreateDriveDoc = 7101
     private val reqOpenDriveDoc = 7102
+    private val reqCreateBinaryDoc = 7103
 
     private var pendingResult: MethodChannel.Result? = null
     private var pendingWriteContent: String? = null
+    private var pendingWriteBytes: ByteArray? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,9 +29,9 @@ class MainActivity : FlutterActivity() {
                     "getAppVersion" -> {
                         try {
                             val pkgInfo = packageManager.getPackageInfo(packageName, 0)
-                            result.success(pkgInfo.versionName ?: "1.3.1")
+                            result.success(pkgInfo.versionName ?: "1.4.0")
                         } catch (e: Exception) {
-                            result.success("1.3.1")
+                            result.success("1.4.0")
                         }
                     }
 
@@ -55,7 +57,7 @@ class MainActivity : FlutterActivity() {
             }
 
         // Canal nativo Android Storage Access Framework (SAF) para sincronizar con Google Drive
-        // sin permisos peligrosos adicionales ni configuraciones OAuth que fallen offline.
+        // (respaldos JSON y reportes binarios PDF / Excel .xlsx) sin permisos extra.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, driveSyncChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -68,6 +70,7 @@ class MainActivity : FlutterActivity() {
                         val content = call.argument<String>("content") ?: ""
                         pendingResult = result
                         pendingWriteContent = content
+                        pendingWriteBytes = null
                         try {
                             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -87,6 +90,39 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "createAndWriteBinaryDocument" -> {
+                        if (pendingResult != null) {
+                            result.error("BUSY", "Hay otra operación de archivo en curso.", null)
+                            return@setMethodCallHandler
+                        }
+                        val fileName = call.argument<String>("fileName") ?: "Reporte_AgroAlmacen.pdf"
+                        val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                        val bytes = call.argument<ByteArray>("bytes")
+                        if (bytes == null) {
+                            result.error("INVALID_BYTES", "Contenido binario vacío", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingResult = result
+                        pendingWriteContent = null
+                        pendingWriteBytes = bytes
+                        try {
+                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = mimeType
+                                putExtra(Intent.EXTRA_TITLE, fileName)
+                                addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                )
+                            }
+                            startActivityForResult(intent, reqCreateBinaryDoc)
+                        } catch (e: Exception) {
+                            pendingResult = null
+                            pendingWriteBytes = null
+                            result.error("PICKER_ERROR", e.message, null)
+                        }
+                    }
+
                     "writeToExistingUri" -> {
                         val uriStr = call.argument<String>("uri")
                         val content = call.argument<String>("content") ?: ""
@@ -96,7 +132,7 @@ class MainActivity : FlutterActivity() {
                         }
                         try {
                             val uri = Uri.parse(uriStr)
-                            writeUtf8ToUri(uri, content)
+                            writeBytesToUri(uri, content.toByteArray(Charsets.UTF_8))
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("WRITE_ERROR", e.message, null)
@@ -109,6 +145,8 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         pendingResult = result
+                        pendingWriteContent = null
+                        pendingWriteBytes = null
                         try {
                             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -156,11 +194,16 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == reqCreateDriveDoc || requestCode == reqOpenDriveDoc) {
+        if (requestCode == reqCreateDriveDoc ||
+            requestCode == reqOpenDriveDoc ||
+            requestCode == reqCreateBinaryDoc
+        ) {
             val callback = pendingResult
             val contentToWrite = pendingWriteContent
+            val bytesToWrite = pendingWriteBytes
             pendingResult = null
             pendingWriteContent = null
+            pendingWriteBytes = null
 
             if (callback == null) {
                 super.onActivityResult(requestCode, resultCode, data)
@@ -174,49 +217,67 @@ class MainActivity : FlutterActivity() {
 
             val uri = data.data!!
             var persistable = false
-            try {
-                val flags = data.flags and (
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    )
-                if (flags != 0) {
-                    contentResolver.takePersistableUriPermission(uri, flags)
-                    persistable = true
+            if (requestCode != reqCreateBinaryDoc) {
+                try {
+                    val flags = data.flags and (
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    if (flags != 0) {
+                        contentResolver.takePersistableUriPermission(uri, flags)
+                        persistable = true
+                    }
+                } catch (_: Exception) {
+                    persistable = false
                 }
-            } catch (_: Exception) {
-                // Algunos proveedores (p. ej. ciertos modos de Drive) no persisten el permiso;
-                // igual escribimos o leemos con el permiso temporal actual.
-                persistable = false
             }
 
             val displayName = resolveDisplayName(uri)
 
-            if (requestCode == reqCreateDriveDoc) {
-                try {
-                    writeUtf8ToUri(uri, contentToWrite ?: "")
-                    callback.success(
-                        mapOf(
-                            "uri" to uri.toString(),
-                            "displayName" to displayName,
-                            "persistable" to persistable
+            when (requestCode) {
+                reqCreateDriveDoc -> {
+                    try {
+                        writeBytesToUri(uri, (contentToWrite ?: "").toByteArray(Charsets.UTF_8))
+                        callback.success(
+                            mapOf(
+                                "uri" to uri.toString(),
+                                "displayName" to displayName,
+                                "persistable" to persistable
+                            )
                         )
-                    )
-                } catch (e: Exception) {
-                    callback.error("WRITE_ERROR", e.message, null)
+                    } catch (e: Exception) {
+                        callback.error("WRITE_ERROR", e.message, null)
+                    }
                 }
-            } else {
-                try {
-                    val content = readUtf8FromUri(uri)
-                    callback.success(
-                        mapOf(
-                            "uri" to uri.toString(),
-                            "displayName" to displayName,
-                            "persistable" to persistable,
-                            "content" to content
+
+                reqCreateBinaryDoc -> {
+                    try {
+                        writeBytesToUri(uri, bytesToWrite ?: ByteArray(0))
+                        callback.success(
+                            mapOf(
+                                "uri" to uri.toString(),
+                                "displayName" to displayName
+                            )
                         )
-                    )
-                } catch (e: Exception) {
-                    callback.error("READ_ERROR", e.message, null)
+                    } catch (e: Exception) {
+                        callback.error("WRITE_ERROR", e.message, null)
+                    }
+                }
+
+                else -> {
+                    try {
+                        val content = readUtf8FromUri(uri)
+                        callback.success(
+                            mapOf(
+                                "uri" to uri.toString(),
+                                "displayName" to displayName,
+                                "persistable" to persistable,
+                                "content" to content
+                            )
+                        )
+                    } catch (e: Exception) {
+                        callback.error("READ_ERROR", e.message, null)
+                    }
                 }
             }
             return
@@ -225,7 +286,7 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
-    private fun writeUtf8ToUri(uri: Uri, content: String) {
+    private fun writeBytesToUri(uri: Uri, bytes: ByteArray) {
         val stream = try {
             contentResolver.openOutputStream(uri, "wt")
         } catch (_: Exception) {
@@ -233,7 +294,7 @@ class MainActivity : FlutterActivity() {
         } ?: throw IllegalStateException("No se pudo abrir el archivo de destino para escritura.")
 
         stream.use { out ->
-            out.write(content.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
             out.flush()
         }
     }

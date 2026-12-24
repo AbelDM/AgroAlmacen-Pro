@@ -105,12 +105,13 @@ class _KardexScreenState extends State<KardexScreen> {
   }
 
   Future<void> _confirmDelete(KardexMovement mov) async {
+    final voucherLabel = mov.hasVoucherNumber ? ' (Guía ${mov.voucherNumber})' : '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Eliminar movimiento'),
         content: Text(
-          '¿Eliminar el movimiento de ${mov.productName} (Guía ${mov.voucherNumber})?\n\n'
+          '¿Eliminar el movimiento de ${mov.productName}$voucherLabel?\n\n'
           'El saldo del producto se recalculará automáticamente.',
         ),
         actions: [
@@ -147,18 +148,31 @@ class _KardexScreenState extends State<KardexScreen> {
     }
   }
 
-  Future<void> _attachPhoto(KardexMovement m, ImageSource source) async {
+  Future<void> _attachPhoto(
+    KardexMovement m,
+    ImageSource source, {
+    bool isInvoice = false,
+  }) async {
     if (m.id == null) return;
     try {
       final path = await ImageService.pickAndSaveDocumentImage(
         source,
-        prefix: m.isSupplierEntry ? 'guia_prov' : 'solicitud',
+        prefix: isInvoice
+            ? 'factura_prov'
+            : (m.isSupplierEntry ? 'guia_prov' : 'solicitud'),
       );
       if (path != null) {
-        await DatabaseHelper.instance.updateMovementDocumentPhoto(
-          movementId: m.id!,
-          photoPath: path,
-        );
+        if (isInvoice) {
+          await DatabaseHelper.instance.updateMovementInvoicePhoto(
+            movementId: m.id!,
+            invoicePhotoPath: path,
+          );
+        } else {
+          await DatabaseHelper.instance.updateMovementDocumentPhoto(
+            movementId: m.id!,
+            photoPath: path,
+          );
+        }
         await _load();
         widget.onDataChanged();
       }
@@ -175,9 +189,12 @@ class _KardexScreenState extends State<KardexScreen> {
     final user = AuthService.instance.currentUser;
     final canDelete = (user?.role.canDeleteMovements ?? false) &&
         (!m.isInitialStock || (user?.role.isSuperAdmin ?? false));
-    final hasPhoto = m.documentPhotoPath != null &&
+    final hasGuidePhoto = m.documentPhotoPath != null &&
         m.documentPhotoPath!.isNotEmpty &&
         File(m.documentPhotoPath!).existsSync();
+    final hasInvoicePhoto = m.invoicePhotoPath != null &&
+        m.invoicePhotoPath!.isNotEmpty &&
+        File(m.invoicePhotoPath!).existsSync();
 
     showModalBottomSheet<void>(
       context: context,
@@ -213,7 +230,8 @@ class _KardexScreenState extends State<KardexScreen> {
               const Divider(),
               _detailRow('Tipo:', m.typeLabel),
               _detailRow('Fecha:', Formatters.dateDisplay(m.date)),
-              _detailRow('Nro. Comprobante / Guía:', m.voucherNumber),
+              if (m.hasVoucherNumber)
+                _detailRow('Nro. Comprobante / Guía:', m.voucherNumber),
               if (!m.isInitialStock)
                 _detailRow('Documento:', m.documentTypeLabel),
               _detailRow('Proveedor / Solicitante:', m.partnerName),
@@ -242,7 +260,7 @@ class _KardexScreenState extends State<KardexScreen> {
                 _detailRow('Estado de despacho:', m.dispatchStatusLabel),
               if (!m.isInitialStock)
                 _detailRow(
-                  'Firma de guía:',
+                  'Firma:',
                   m.isSigned
                       ? 'Firmada${m.signedBy != null ? ' por ${m.signedBy}' : ''}'
                       : 'Pendiente de firma',
@@ -258,12 +276,14 @@ class _KardexScreenState extends State<KardexScreen> {
               if (m.notes != null && m.notes!.isNotEmpty)
                 _detailRow('Observaciones:', m.notes!),
 
-              // Foto adjunta ampliable
-              if (hasPhoto) ...[
+              // Fotos adjuntas ampliables (Guía/Solicitud y Factura si es ingreso)
+              if (hasGuidePhoto) ...[
                 const SizedBox(height: 12),
-                const Text(
-                  'Foto del documento (toque para ampliar):',
-                  style: TextStyle(
+                Text(
+                  m.isSupplierEntry
+                      ? 'Foto de Guía de Remisión (toque para ampliar):'
+                      : 'Foto de Solicitud (toque para ampliar):',
+                  style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: AppColors.textSecondary,
@@ -276,7 +296,9 @@ class _KardexScreenState extends State<KardexScreen> {
                     ImageViewerScreen.show(
                       context,
                       imagePath: m.documentPhotoPath!,
-                      title: '${m.documentTypeLabel} • ${m.voucherNumber}',
+                      title: m.isSupplierEntry
+                          ? 'Guía de Remisión${m.hasVoucherNumber ? ' • ${m.voucherNumber}' : ''}'
+                          : 'Documento de Solicitud',
                       subtitle: '${m.productName} • ${Formatters.dateDisplay(m.date)}',
                     );
                   },
@@ -285,14 +307,47 @@ class _KardexScreenState extends State<KardexScreen> {
                     child: Image.file(
                       File(m.documentPhotoPath!),
                       width: double.infinity,
-                      height: 170,
+                      height: 160,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+              ],
+              if (hasInvoicePhoto) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Foto de Factura del Proveedor (toque para ampliar):',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                GestureDetector(
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    ImageViewerScreen.show(
+                      context,
+                      imagePath: m.invoicePhotoPath!,
+                      title:
+                          'Factura del Proveedor${m.hasVoucherNumber ? ' • ${m.voucherNumber}' : ''}',
+                      subtitle: '${m.productName} • ${Formatters.dateDisplay(m.date)}',
+                    );
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.file(
+                      File(m.invoicePhotoPath!),
+                      width: double.infinity,
+                      height: 160,
                       fit: BoxFit.cover,
                     ),
                   ),
                 ),
               ],
 
-              // Acciones operativas rápidas sobre guía/despacho
+              // Acciones operativas rápidas sobre guía/factura/despacho
               if (!m.isInitialStock && m.id != null) ...[
                 const SizedBox(height: 14),
                 Wrap(
@@ -348,11 +403,26 @@ class _KardexScreenState extends State<KardexScreen> {
                     OutlinedButton.icon(
                       onPressed: () async {
                         Navigator.pop(ctx);
-                        await _attachPhoto(m, ImageSource.camera);
+                        await _attachPhoto(m, ImageSource.camera, isInvoice: false);
                       },
                       icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                      label: Text(hasPhoto ? 'Cambiar foto' : 'Tomar foto'),
+                      label: Text(
+                        m.isSupplierEntry
+                            ? (hasGuidePhoto ? 'Cambiar Guía' : 'Foto Guía')
+                            : (hasGuidePhoto ? 'Cambiar foto' : 'Foto Solicitud'),
+                      ),
                     ),
+                    if (m.isSupplierEntry)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await _attachPhoto(m, ImageSource.camera, isInvoice: true);
+                        },
+                        icon: const Icon(Icons.receipt_outlined, size: 18),
+                        label: Text(
+                          hasInvoicePhoto ? 'Cambiar Factura' : 'Foto Factura',
+                        ),
+                      ),
                   ],
                 ),
               ],
@@ -399,24 +469,34 @@ class _KardexScreenState extends State<KardexScreen> {
           child: Column(
             children: [
               if (canRegister) ...[
+                // SALIDA primero y más notoria, luego Ingreso
                 Row(
                   children: [
                     Expanded(
+                      flex: 3,
                       child: ElevatedButton.icon(
-                        onPressed: () => _openForm('ingreso'),
-                        icon: const Icon(Icons.add_rounded),
-                        label: const Text('+ Ingreso'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFB71C1C),
+                          minimumSize: const Size(0, 50),
+                        ),
+                        onPressed: () => _openForm('salida'),
+                        icon: const Icon(Icons.outbox_rounded),
+                        label: const Text(
+                          '- SALIDA',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
+                      flex: 2,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFB71C1C),
+                          minimumSize: const Size(0, 50),
                         ),
-                        onPressed: () => _openForm('salida'),
-                        icon: const Icon(Icons.remove_rounded),
-                        label: const Text('- Salida'),
+                        onPressed: () => _openForm('ingreso'),
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('+ Ingreso'),
                       ),
                     ),
                   ],
@@ -460,8 +540,8 @@ class _KardexScreenState extends State<KardexScreen> {
           child: SegmentedButton<String>(
             segments: const [
               ButtonSegment(value: 'todos', label: Text('Todos')),
-              ButtonSegment(value: 'ingreso', label: Text('Ingresos')),
               ButtonSegment(value: 'salida', label: Text('Salidas')),
+              ButtonSegment(value: 'ingreso', label: Text('Ingresos')),
             ],
             selected: {_typeFilter},
             onSelectionChanged: (sel) {
@@ -479,7 +559,7 @@ class _KardexScreenState extends State<KardexScreen> {
                       child: Padding(
                         padding: EdgeInsets.all(32),
                         child: Text(
-                          'No hay movimientos registrados todavía.\nUse "+ Ingreso" o "- Salida" para comenzar.',
+                          'No hay movimientos registrados todavía.\nUse "- SALIDA" o "+ Ingreso" para comenzar.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: AppColors.textSecondary),
                         ),
@@ -496,9 +576,17 @@ class _KardexScreenState extends State<KardexScreen> {
                           final accent = m.isInitialStock
                               ? AppColors.info
                               : (m.isEntry ? AppColors.primary : AppColors.danger);
-                          final hasPhoto = m.documentPhotoPath != null &&
-                              m.documentPhotoPath!.isNotEmpty &&
-                              File(m.documentPhotoPath!).existsSync();
+                          final photoCount =
+                              (m.documentPhotoPath != null &&
+                                          m.documentPhotoPath!.isNotEmpty &&
+                                          File(m.documentPhotoPath!).existsSync()
+                                      ? 1
+                                      : 0) +
+                                  (m.invoicePhotoPath != null &&
+                                          m.invoicePhotoPath!.isNotEmpty &&
+                                          File(m.invoicePhotoPath!).existsSync()
+                                      ? 1
+                                      : 0);
 
                           return Card(
                             child: InkWell(
@@ -544,13 +632,25 @@ class _KardexScreenState extends State<KardexScreen> {
                                     Row(
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Text(
-                                          '${Formatters.dateDisplay(m.date)} • Guía: ${m.voucherNumber}',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: AppColors.textSecondary,
+                                        Expanded(
+                                          child: Text(
+                                            m.hasVoucherNumber
+                                                ? '${Formatters.dateDisplay(m.date)} • Guía: ${m.voucherNumber}'
+                                                : (m.isExit &&
+                                                        m.exitInputQty != null &&
+                                                        m.exitInputUnit != null &&
+                                                        m.exitInputUnit !=
+                                                            m.productBaseUnit
+                                                    ? '${Formatters.dateDisplay(m.date)} • ${Formatters.qtyWithUnit(m.exitInputQty!, m.exitInputUnit!)}'
+                                                    : Formatters.dateDisplay(m.date)),
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
+                                        const SizedBox(width: 8),
                                         Text(
                                           'Saldo: ${Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit)}',
                                           style: const TextStyle(
@@ -601,9 +701,11 @@ class _KardexScreenState extends State<KardexScreen> {
                                                       ? AppColors.primaryContainer
                                                       : AppColors.infoContainer),
                                             ),
-                                          if (hasPhoto)
+                                          if (photoCount > 0)
                                             _chip(
-                                              '📷 Foto',
+                                              photoCount == 2
+                                                  ? '📷 2 fotos (Guía + Fact.)'
+                                                  : '📷 Foto',
                                               AppColors.info,
                                               AppColors.infoContainer,
                                             ),

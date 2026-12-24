@@ -705,5 +705,107 @@ void main() {
       expect(restoredGuides.signedReceivedGuides, 2);
       expect(restoredGuides.totalDocumentsWithPhoto, 2);
     });
+
+    test('salidas por presentaciones enteras sin comprobante, doble foto Guía+Factura y permisos Drive Ayudante', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final ayudante = (await db.authenticate('ayudante', '1234'))!;
+      expect(ayudante.role.canExportBackup, isTrue);
+
+      final products = await db.getProducts();
+      final urea = products.firstWhere((p) => p.name == 'Urea'); // Saco 50 kg
+      final vitaris = products.firstWhere((p) => p.name == 'Vitaris'); // Bidón 20 L
+
+      // 1. Ingreso con AMBAS fotos: Guía de Remisión + Factura del proveedor
+      final entryBoth = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-23',
+        voucherNumber: 'GR-0200 / F001-88',
+        partnerName: 'AgroInsumos SAC',
+        packagesCount: 5, // 250 kg
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        documentPhotoPath: '/tmp/guia_200.jpg',
+        invoicePhotoPath: '/tmp/factura_88.jpg',
+        isSigned: true,
+      );
+      expect(entryBoth.movement.hasDocumentPhoto, isTrue);
+      expect(entryBoth.movement.hasInvoicePhoto, isTrue);
+      expect(entryBoth.movement.documentPhotosCount, 2);
+      expect(entryBoth.movement.documentType, 'guia_y_factura');
+      expect(entryBoth.movement.documentTypeLabel, 'Guía y Factura');
+
+      // 2. Salida de Urea en SACOS ENTEROS (3 sacos = 150 kg) SIN Nro. Comprobante
+      final exitSacos = await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-23',
+        partnerName: 'Ing. Mariela',
+        inputQuantity: 3,
+        inputUnit: 'Saco',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+      );
+      expect(exitSacos.movement.hasVoucherNumber, isFalse);
+      expect(exitSacos.movement.exitInputQty, 3.0);
+      expect(exitSacos.movement.exitInputUnit, 'Saco');
+      expect(exitSacos.movement.exitBaseQty, 150.0);
+      expect(exitSacos.movement.balanceAfter, 100.0);
+      expect(exitSacos.createdDebt, isNull);
+
+      // 3. Salida de Vitaris en BIDONES ENTEROS (2 bidones = 40 L) cuando hay 1 bidón (20 L) -> deuda 20 L
+      await db.recordEntry(
+        productId: vitaris.id!,
+        date: '2026-12-23',
+        voucherNumber: 'GR-0201',
+        partnerName: 'AgroQuim SAC',
+        packagesCount: 1, // 20 L
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Posada',
+      );
+      final exitBidones = await db.recordExit(
+        productId: vitaris.id!,
+        date: '2026-12-23',
+        partnerName: 'Ing. Noni Nony',
+        inputQuantity: 2,
+        inputUnit: 'Bidón',
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Posada',
+      );
+      expect(exitBidones.movement.exitBaseQty, 20.0);
+      expect(exitBidones.createdDebt, isNotNull);
+      expect(exitBidones.createdDebt!.remainingQty, 20.0);
+
+      // 4. Adjuntar foto de factura posteriormente a un ingreso sin foto
+      final entryMov = (await db.getMovements(
+        productId: vitaris.id!,
+        movementType: 'ingreso',
+      ))
+          .first;
+      await db.updateMovementInvoicePhoto(
+        movementId: entryMov.id!,
+        invoicePhotoPath: '/tmp/factura_vitaris.jpg',
+      );
+      final updatedVitarisEntry = (await db.getMovements(
+        productId: vitaris.id!,
+        movementType: 'ingreso',
+      ))
+          .first;
+      expect(updatedVitarisEntry.hasInvoicePhoto, isTrue);
+      expect(updatedVitarisEntry.documentType, 'factura_proveedor');
+
+      // 5. Respaldo y restauración conserva ambas columnas de foto
+      final backupJson = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(backupJson);
+      final restoredEntry = (await db2.getMovements(
+        productId: urea.id!,
+        movementType: 'ingreso',
+      ))
+          .first;
+      expect(restoredEntry.documentPhotoPath, '/tmp/guia_200.jpg');
+      expect(restoredEntry.invoicePhotoPath, '/tmp/factura_88.jpg');
+    });
   });
 }

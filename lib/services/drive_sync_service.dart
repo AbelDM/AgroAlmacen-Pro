@@ -236,4 +236,33 @@ class DriveSyncService {
       message: 'Base de datos restaurada desde Google Drive ($displayName).',
     );
   }
+
+  /// Guarda un reporte generado (PDF o Excel .xlsx) directamente en Google Drive
+  /// usando el selector nativo de Android SAF.
+  static Future<DriveSyncResult> saveBinaryReportToDrive({
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+  }) async {
+    final res = await _channel.invokeMapMethod<String, dynamic>(
+      'createAndWriteBinaryDocument',
+      {
+        'fileName': fileName,
+        'mimeType': mimeType,
+        'bytes': bytes,
+      },
+    );
+    if (res == null) {
+      return const DriveSyncResult(
+        completed: false,
+        message: 'Guardado en Google Drive cancelado.',
+      );
+    }
+    final displayName = (res['displayName'] as String?) ?? fileName;
+    return DriveSyncResult(
+      completed: true,
+      fileName: displayName,
+      message: 'Reporte guardado en Google Drive ($displayName).',
+    );
+  }
 }

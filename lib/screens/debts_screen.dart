@@ -64,7 +64,9 @@ class _DebtsScreenState extends State<DebtsScreen> {
     }
 
     final qtyCtrl = TextEditingController(text: Formatters.number(maxAllowed));
-    final voucherCtrl = TextEditingController(text: '${debt.voucherNumber}-REG');
+    final voucherCtrl = TextEditingController(
+      text: debt.voucherNumber.trim().isNotEmpty ? '${debt.voucherNumber}-REG' : '',
+    );
     final notesCtrl = TextEditingController();
     DateTime settleDate = DateTime.now();
 
@@ -445,7 +447,8 @@ class _DebtsScreenState extends State<DebtsScreen> {
               runSpacing: 4,
               children: [
                 _tag(Icons.calendar_today_outlined, Formatters.dateDisplay(debt.date)),
-                _tag(Icons.receipt_long_outlined, 'Guía: ${debt.voucherNumber}'),
+                if (debt.voucherNumber.trim().isNotEmpty)
+                  _tag(Icons.receipt_long_outlined, 'Guía: ${debt.voucherNumber}'),
                 _tag(Icons.person_outline, debt.requesterName),
                 _tag(Icons.grass_rounded, debt.cropName),
                 _tag(Icons.location_on_outlined, debt.destinationName),

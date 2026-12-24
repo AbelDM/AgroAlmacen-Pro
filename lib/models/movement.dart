@@ -6,13 +6,13 @@ class KardexMovement {
   final String productPresentation;
   final String productBaseUnit;
   final String date; // YYYY-MM-DD
-  final String voucherNumber; // Nro. comprobante / Nro. guía
+  final String voucherNumber; // Nro. comprobante / Nro. guía (opcional en salidas)
   final String partnerName; // Proveedor / Solicitante
   final String movementType; // 'ingreso' | 'salida' | 'stock_inicial'
   final double? entryPackages; // Cantidad de sacos/bolsas/cajas/bidones
   final double entryBaseQty; // En kg o L
   final double? exitInputQty; // Cantidad original digitada en salida
-  final String? exitInputUnit; // 'kg' | 'g' | 'L' | 'mL'
+  final String? exitInputUnit; // 'kg' | 'g' | 'L' | 'mL' | 'Saco' | 'Bolsa' | 'Bidón' | 'Caja'
   final double exitBaseQty; // Salida real despachada en kg o L
   final double? requestedBaseQty; // Total solicitado cuando hubo entrega parcial
   final double balanceAfter; // Saldo histórico en kg o L
@@ -23,9 +23,10 @@ class KardexMovement {
   final String? createdByUser;
   final String createdAt;
 
-  // Documentación física, firmas y control de despacho (v4)
-  final String? documentPhotoPath; // Foto de guía/factura proveedor o solicitud
-  final String? documentType; // 'guia_proveedor' | 'factura_proveedor' | 'solicitud_despacho'
+  // Documentación física, firmas y control de despacho (v4 + v5)
+  final String? documentPhotoPath; // Foto de guía de remisión (ingreso) o solicitud (salida)
+  final String? invoicePhotoPath; // Segunda foto opcional en ingresos: Factura del proveedor
+  final String? documentType; // 'guia_proveedor' | 'factura_proveedor' | 'guia_y_factura' | 'solicitud_despacho'
   final String dispatchStatus; // 'despachado' | 'pendiente' | 'con_deuda'
   final String? dispatchedAt;
   final String? dispatchedBy;
@@ -62,6 +63,7 @@ class KardexMovement {
     this.createdByUser,
     required this.createdAt,
     this.documentPhotoPath,
+    this.invoicePhotoPath,
     this.documentType,
     this.dispatchStatus = 'despachado',
     this.dispatchedAt,
@@ -81,6 +83,11 @@ class KardexMovement {
       requestedBaseQty != null && (requestedBaseQty! - exitBaseQty) > 1e-6;
   double get shortageQty =>
       hadShortage ? (requestedBaseQty! - exitBaseQty) : 0.0;
+
+  bool get hasVoucherNumber {
+    final v = voucherNumber.trim();
+    return v.isNotEmpty && v != '—' && v != '-' && v != 'S/N';
+  }
 
   bool get hasOpenLinkedDebt =>
       linkedDebtRemainingQty > 1e-6 && linkedDebtStatus != 'saldado';
@@ -102,6 +109,11 @@ class KardexMovement {
 
   bool get hasDocumentPhoto =>
       documentPhotoPath != null && documentPhotoPath!.trim().isNotEmpty;
+  bool get hasInvoicePhoto =>
+      invoicePhotoPath != null && invoicePhotoPath!.trim().isNotEmpty;
+  bool get hasAnyDocumentPhoto => hasDocumentPhoto || hasInvoicePhoto;
+  int get documentPhotosCount =>
+      (hasDocumentPhoto ? 1 : 0) + (hasInvoicePhoto ? 1 : 0);
 
   String get typeLabel {
     switch (movementType) {
@@ -115,7 +127,10 @@ class KardexMovement {
   }
 
   String get documentTypeLabel {
+    if (hasDocumentPhoto && hasInvoicePhoto) return 'Guía y Factura';
     switch (documentType) {
+      case 'guia_y_factura':
+        return 'Guía y Factura';
       case 'factura_proveedor':
         return 'Factura de proveedor';
       case 'guia_proveedor':
@@ -164,6 +179,7 @@ class KardexMovement {
       'created_by_user': createdByUser,
       'created_at': createdAt,
       'document_photo_path': documentPhotoPath,
+      'invoice_photo_path': invoicePhotoPath,
       'document_type': documentType,
       'dispatch_status': dispatchStatus,
       'dispatched_at': dispatchedAt,
@@ -183,7 +199,7 @@ class KardexMovement {
       productPresentation: (map['product_presentation'] as String?) ?? '',
       productBaseUnit: (map['product_base_unit'] as String?) ?? 'kg',
       date: map['date'] as String,
-      voucherNumber: map['voucher_number'] as String,
+      voucherNumber: (map['voucher_number'] as String?) ?? '',
       partnerName: map['partner_name'] as String,
       movementType: map['movement_type'] as String,
       entryPackages: (map['entry_packages'] as num?)?.toDouble(),
@@ -200,6 +216,7 @@ class KardexMovement {
       createdByUser: map['created_by_user'] as String?,
       createdAt: map['created_at'] as String,
       documentPhotoPath: map['document_photo_path'] as String?,
+      invoicePhotoPath: map['invoice_photo_path'] as String?,
       documentType: map['document_type'] as String?,
       dispatchStatus: (map['dispatch_status'] as String?) ?? 'despachado',
       dispatchedAt: map['dispatched_at'] as String?,

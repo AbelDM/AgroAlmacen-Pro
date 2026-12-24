@@ -15,13 +15,13 @@ import '../widgets/image_viewer_screen.dart';
 import '../widgets/product_avatar.dart';
 import 'weight_calculator_screen.dart';
 
-/// Formulario rápido de registro de Ingreso o Salida de almacén.
-/// - Ingresos: se digitan en presentaciones (sacos, bolsas, cajas, bidones) y se convierten en vivo a kg/L.
-///   Permite tomar foto de la guía o factura del proveedor y marcar si fue firmada.
-/// - Salidas: se digitan en peso/volumen total (kg, g, L, mL) con acceso a la Calculadora de Pesaje.
-///   Permite tomar foto del documento de solicitud, marcar despacho exitoso y alerta/registra Deuda si falta stock.
+/// Formulario rápido de registro de Salida o Ingreso de almacén.
+/// - Salidas (operación principal): acepta presentaciones enteras (sacos, bolsas, bidones, cajas)
+///   o peso/volumen (kg, g, L, mL) con Calculadora de Pesaje. Sin Nro. Comprobante (envío interno a fundos).
+///   Permite foto del documento de solicitud, marcar despacho exitoso y alerta/registra Deuda si falta stock.
+/// - Ingresos: se digitan en presentaciones y permiten subir foto de Guía, foto de Factura, o ambas.
 class MovementFormScreen extends StatefulWidget {
-  final String initialType; // 'ingreso' | 'salida'
+  final String initialType; // 'salida' | 'ingreso'
   final Product? initialProduct;
   final double? initialExitQuantity;
   final String? initialExitUnit;
@@ -52,9 +52,11 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
   String _selectedCrop = 'Cebolla';
   String _selectedLocation = 'Fundo Cayma';
 
-  // Documentación física, firma y estado de despacho
+  // Documentación física:
+  // En Ingresos: _documentPhotoPath = Guía de Remisión, _invoicePhotoPath = Factura (1 o ambas).
+  // En Salidas:  _documentPhotoPath = Documento de Solicitud.
   String? _documentPhotoPath;
-  String _entryDocType = 'guia_proveedor'; // 'guia_proveedor' | 'factura_proveedor'
+  String? _invoicePhotoPath;
   bool _isSigned = false;
   bool _markDispatched = true;
 
@@ -75,7 +77,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     _movementType = widget.initialType;
     _selectedProduct = widget.initialProduct;
     if (_selectedProduct != null) {
-      _exitUnit = widget.initialExitUnit ?? _selectedProduct!.baseUnit;
+      _exitUnit = widget.initialExitUnit ?? _selectedProduct!.presentation;
     } else if (widget.initialExitUnit != null) {
       _exitUnit = widget.initialExitUnit!;
     }
@@ -98,6 +100,14 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
 
   void _onQuantityChanged() {
     setState(() {});
+  }
+
+  List<String> _exitUnitsFor(Product? p) {
+    if (p == null) return const ['Saco', 'kg', 'g'];
+    return UnitConverter.allowedExitUnitsWithPresentation(
+      p.baseUnit,
+      p.presentation,
+    );
   }
 
   Future<void> _loadReferenceData() async {
@@ -129,10 +139,14 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         _locations = locations;
         _selectedProduct = matchedProduct;
         _productOpenDebts = openDebts;
-        if (_selectedProduct != null &&
-            !UnitConverter.allowedExitUnits(_selectedProduct!.baseUnit)
-                .contains(_exitUnit)) {
-          _exitUnit = _selectedProduct!.baseUnit;
+        if (_selectedProduct != null) {
+          final allowed = _exitUnitsFor(_selectedProduct);
+          if (!allowed.contains(_exitUnit)) {
+            _exitUnit = widget.initialExitUnit != null &&
+                    allowed.contains(widget.initialExitUnit)
+                ? widget.initialExitUnit!
+                : _selectedProduct!.presentation;
+          }
         }
         if (crops.isNotEmpty && !crops.any((c) => c.name == _selectedCrop)) {
           _selectedCrop = crops.first.name;
@@ -146,15 +160,25 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     }
   }
 
-  Future<void> _selectProduct(Product p) async {
+  Future<void> _selectProduct(Product p, {String? preferredExitUnit}) async {
     final openDebts = await DatabaseHelper.instance.getDebts(
       onlyActive: true,
       productId: p.id,
     );
     if (mounted) {
+      final allowed = _exitUnitsFor(p);
       setState(() {
         _selectedProduct = p;
-        _exitUnit = p.baseUnit;
+        if (preferredExitUnit != null && allowed.contains(preferredExitUnit)) {
+          _exitUnit = preferredExitUnit;
+        } else {
+          // Si estaba usando presentaciones enteras, cambiar a la presentación de este producto
+          if (UnitConverter.isPresentationUnit(_exitUnit)) {
+            _exitUnit = p.presentation;
+          } else if (!allowed.contains(_exitUnit)) {
+            _exitUnit = p.presentation;
+          }
+        }
         _productOpenDebts = openDebts;
       });
     }
@@ -257,7 +281,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
       ),
     );
     if (result != null && mounted) {
-      await _selectProduct(result.product);
+      await _selectProduct(result.product, preferredExitUnit: result.baseUnit);
       if (mounted) {
         setState(() {
           _exitUnit = result.baseUnit;
@@ -267,14 +291,26 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     }
   }
 
-  Future<void> _pickDocumentPhoto(ImageSource source) async {
+  Future<void> _pickPhoto({
+    required ImageSource source,
+    required bool isInvoiceSlot,
+  }) async {
     try {
+      final prefix = isInvoiceSlot
+          ? 'factura_prov'
+          : (_isEntry ? 'guia_prov' : 'solicitud');
       final path = await ImageService.pickAndSaveDocumentImage(
         source,
-        prefix: _isEntry ? 'guia_prov' : 'solicitud',
+        prefix: prefix,
       );
       if (path != null && mounted) {
-        setState(() => _documentPhotoPath = path);
+        setState(() {
+          if (isInvoiceSlot) {
+            _invoicePhotoPath = path;
+          } else {
+            _documentPhotoPath = path;
+          }
+        });
       }
     } catch (e) {
       if (!mounted) return;
@@ -321,6 +357,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           inputQuantity: qty,
           inputUnit: _exitUnit,
           productBaseUnit: prod.baseUnit,
+          unitWeightInBase: prod.unitWeightInBase,
         );
       } catch (_) {
         return null;
@@ -346,9 +383,9 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     final qty = _parsedQty!;
     final baseQty = _computedBaseQty!;
     final dateIso = Formatters.dateIso(_selectedDate);
-    final voucher = _voucherCtrl.text.trim().isEmpty
-        ? 'S/N'
-        : _voucherCtrl.text.trim();
+    final voucher = _isEntry
+        ? (_voucherCtrl.text.trim().isEmpty ? 'S/N' : _voucherCtrl.text.trim())
+        : '';
     final partner = _partnerCtrl.text.trim();
 
     // Si es salida y hay stock insuficiente, mostrar diálogo claro de confirmación con cálculo de deuda
@@ -383,7 +420,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'El saldo físico quedará en 0 y el faltante se guardará en "Pendientes / Deudas" asociado a esta guía y solicitante.',
+                'El saldo físico quedará en 0 y el faltante se guardará en "Pendientes / Deudas" asociado al solicitante y fundo.',
                 style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
               ),
             ],
@@ -435,7 +472,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           notes: _notesCtrl.text,
           createdByUser: actorLabel,
           documentPhotoPath: _documentPhotoPath,
-          documentType: _entryDocType,
+          invoicePhotoPath: _invoicePhotoPath,
           isSigned: _isSigned,
         );
 
@@ -532,6 +569,157 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     );
   }
 
+  Widget _buildPhotoSlot({
+    required String title,
+    required String subtitle,
+    required String? photoPath,
+    required bool isInvoiceSlot,
+  }) {
+    final hasPhoto = photoPath != null && File(photoPath).existsSync();
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: hasPhoto ? AppColors.primary.withValues(alpha: 0.5) : AppColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                hasPhoto ? Icons.check_circle_rounded : Icons.photo_camera_outlined,
+                size: 18,
+                color: hasPhoto ? AppColors.primary : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (hasPhoto)
+                IconButton(
+                  tooltip: 'Quitar foto',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.delete_outline,
+                      size: 20, color: AppColors.danger),
+                  onPressed: () => setState(() {
+                    if (isInvoiceSlot) {
+                      _invoicePhotoPath = null;
+                    } else {
+                      _documentPhotoPath = null;
+                    }
+                  }),
+                ),
+            ],
+          ),
+          if (hasPhoto) ...[
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: () => ImageViewerScreen.show(
+                context,
+                imagePath: photoPath,
+                title: title,
+                subtitle: _isEntry && _voucherCtrl.text.trim().isNotEmpty
+                    ? 'Comprobante: ${_voucherCtrl.text.trim()}'
+                    : null,
+              ),
+              child: Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(
+                      File(photoPath),
+                      width: double.infinity,
+                      height: 145,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.zoom_in_rounded,
+                              color: Colors.white, size: 15),
+                          SizedBox(width: 4),
+                          Text(
+                            'Tocar para ampliar',
+                            style: TextStyle(color: Colors.white, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => _pickPhoto(
+                    source: ImageSource.camera,
+                    isInvoiceSlot: isInvoiceSlot,
+                  ),
+                  icon: const Icon(Icons.camera_alt_rounded, size: 17),
+                  label: Text(hasPhoto ? 'Cambiar foto' : 'Tomar foto'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => _pickPhoto(
+                    source: ImageSource.gallery,
+                    isInvoiceSlot: isInvoiceSlot,
+                  ),
+                  icon: const Icon(Icons.photo_library_outlined, size: 17),
+                  label: const Text('Galería'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final prod = _selectedProduct;
@@ -543,8 +731,11 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     final double shortageQty = isShortage
         ? UnitConverter.roundQty(baseQty - (prod.currentStock > 0 ? prod.currentStock : 0))
         : 0.0;
-    final hasDocPhoto =
-        _documentPhotoPath != null && File(_documentPhotoPath!).existsSync();
+    final exitUnits = _exitUnitsFor(prod);
+    final activeExitUnit =
+        exitUnits.contains(_exitUnit) ? _exitUnit : exitUnits.first;
+    final isExitByPresentation =
+        !_isEntry && UnitConverter.isPresentationUnit(activeExitUnit);
 
     return Scaffold(
       appBar: AppBar(
@@ -566,18 +757,18 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  // Selector de Tipo de Movimiento
+                  // Selector de Tipo de Movimiento: SALIDA primero (más usada) y luego INGRESO
                   SegmentedButton<String>(
                     segments: const [
-                      ButtonSegment(
-                        value: 'ingreso',
-                        label: Text('INGRESO (+)'),
-                        icon: Icon(Icons.arrow_downward_rounded),
-                      ),
                       ButtonSegment(
                         value: 'salida',
                         label: Text('SALIDA (-)'),
                         icon: Icon(Icons.arrow_upward_rounded),
+                      ),
+                      ButtonSegment(
+                        value: 'ingreso',
+                        label: Text('INGRESO (+)'),
+                        icon: Icon(Icons.arrow_downward_rounded),
                       ),
                     ],
                     selected: {_movementType},
@@ -585,6 +776,9 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                       setState(() {
                         _movementType = sel.first;
                         _qtyCtrl.clear();
+                        if (_movementType == 'salida') {
+                          _invoicePhotoPath = null;
+                        }
                       });
                     },
                   ),
@@ -684,46 +878,60 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
 
                   const SizedBox(height: 16),
 
-                  // Fecha y Nro. de Comprobante (Guía / Factura)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: _pickDate,
-                          borderRadius: BorderRadius.circular(12),
-                          child: InputDecorator(
+                  // Fecha (y Nro. Comprobante SOLO en Ingresos; en Salidas a fundos internos no se pide)
+                  if (_isEntry)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: _pickDate,
+                            borderRadius: BorderRadius.circular(12),
+                            child: InputDecorator(
+                              decoration: const InputDecoration(
+                                labelText: 'Fecha *',
+                                prefixIcon: Icon(Icons.calendar_today_rounded, size: 20),
+                              ),
+                              child: Text(
+                                Formatters.dateDisplay(Formatters.dateIso(_selectedDate)),
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _voucherCtrl,
+                            textCapitalization: TextCapitalization.characters,
                             decoration: const InputDecoration(
-                              labelText: 'Fecha *',
-                              prefixIcon: Icon(Icons.calendar_today_rounded, size: 20),
+                              labelText: 'Nro. Guía / Factura *',
+                              hintText: 'Ej: GR-00124 / F001',
                             ),
-                            child: Text(
-                              Formatters.dateDisplay(Formatters.dateIso(_selectedDate)),
-                              style: const TextStyle(fontWeight: FontWeight.w600),
-                            ),
+                            validator: (v) {
+                              if (v == null || v.trim().isEmpty) {
+                                return 'Requerido';
+                              }
+                              return null;
+                            },
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _voucherCtrl,
-                          textCapitalization: TextCapitalization.characters,
-                          decoration: InputDecoration(
-                            labelText: _isEntry
-                                ? 'Nro. Guía / Factura *'
-                                : 'Nro. Comprobante / Guía *',
-                            hintText: _isEntry ? 'Ej: GR-00124 / F001' : 'Ej: G-00124',
-                          ),
-                          validator: (v) {
-                            if (v == null || v.trim().isEmpty) {
-                              return 'Requerido';
-                            }
-                            return null;
-                          },
+                      ],
+                    )
+                  else
+                    InkWell(
+                      onTap: _pickDate,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InputDecorator(
+                        decoration: const InputDecoration(
+                          labelText: 'Fecha de despacho *',
+                          prefixIcon: Icon(Icons.calendar_today_rounded, size: 20),
+                        ),
+                        child: Text(
+                          Formatters.dateDisplay(Formatters.dateIso(_selectedDate)),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
                   const SizedBox(height: 16),
 
                   // Proveedor / Solicitante con autocompletado y chips rápidos
@@ -801,7 +1009,9 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                   ],
                   const SizedBox(height: 16),
 
-                  // CANTIDAD: Doble unidad (Ingreso en presentaciones vs Salida en peso/volumen)
+                  // CANTIDAD:
+                  // - Ingresos: en presentaciones (sacos, bolsas, cajas, bidones).
+                  // - Salidas: en presentaciones enteras (sacos/bolsas/bidones/cajas) O peso/volumen (kg, g, L, mL).
                   if (_isEntry) ...[
                     TextFormField(
                       controller: _qtyCtrl,
@@ -823,6 +1033,27 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                       },
                     ),
                   ] else ...[
+                    // Selector rápido en 1 toque: Presentaciones enteras vs Peso/Volumen
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: exitUnits.map((unit) {
+                        final isPres = UnitConverter.isPresentationUnit(unit);
+                        final label = isPres && prod != null
+                            ? '${prod.presentation}s (${Formatters.qtyWithUnit(prod.unitWeight, prod.presentationUnit)})'
+                            : 'En $unit';
+                        return ChoiceChip(
+                          avatar: Icon(
+                            isPres ? Icons.inventory_2_outlined : Icons.scale_outlined,
+                            size: 16,
+                          ),
+                          label: Text(label),
+                          selected: activeExitUnit == unit,
+                          onSelected: (_) => setState(() => _exitUnit = unit),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 10),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -832,10 +1063,21 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             controller: _qtyCtrl,
                             keyboardType:
                                 const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'Peso / Volumen de salida *',
-                              hintText: 'Ej: 15, 500, 2.5',
-                              prefixIcon: Icon(Icons.scale_outlined),
+                            decoration: InputDecoration(
+                              labelText: isExitByPresentation
+                                  ? 'Cantidad de ${activeExitUnit}s que salen *'
+                                  : 'Peso / Volumen de salida *',
+                              hintText: isExitByPresentation
+                                  ? 'Ej: 1, 2, 5'
+                                  : 'Ej: 15, 500, 2.5',
+                              prefixIcon: Icon(
+                                isExitByPresentation
+                                    ? Icons.all_inbox_outlined
+                                    : Icons.scale_outlined,
+                              ),
+                              suffixText: isExitByPresentation
+                                  ? '$activeExitUnit(s)'
+                                  : activeExitUnit,
                             ),
                             validator: (v) {
                               final parsed =
@@ -851,13 +1093,9 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                         Expanded(
                           flex: 1,
                           child: DropdownButtonFormField<String>(
-                            initialValue: prod != null &&
-                                    UnitConverter.allowedExitUnits(prod.baseUnit)
-                                        .contains(_exitUnit)
-                                ? _exitUnit
-                                : (prod?.baseUnit ?? 'kg'),
+                            initialValue: activeExitUnit,
                             decoration: const InputDecoration(labelText: 'Unidad'),
-                            items: UnitConverter.allowedExitUnits(prod?.baseUnit ?? 'kg')
+                            items: exitUnits
                                 .map((u) => DropdownMenuItem(value: u, child: Text(u)))
                                 .toList(),
                             onChanged: (v) {
@@ -906,12 +1144,14 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Saldo resultante: ${Formatters.qtyWithUnit(prod.currentStock + baseQty, prod.baseUnit)}',
+                              'Saldo resultante: ${Formatters.qtyWithUnit(prod.currentStock + baseQty, prod.baseUnit)} (${Formatters.packagesBreakdown(totalBaseQty: prod.currentStock + baseQty, unitWeightInBase: prod.unitWeightInBase, presentation: prod.presentation, baseUnit: prod.baseUnit)})',
                               style: const TextStyle(fontSize: 13),
                             ),
                           ] else if (!isShortage) ...[
                             Text(
-                              'Descuento en Kardex: -${Formatters.qtyWithUnit(baseQty, prod.baseUnit)}',
+                              isExitByPresentation
+                                  ? 'Descuento en Kardex: -${Formatters.qtyWithUnit(baseQty, prod.baseUnit)} (${Formatters.packages(_parsedQty!, prod.presentation)})'
+                                  : 'Descuento en Kardex: -${Formatters.qtyWithUnit(baseQty, prod.baseUnit)}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 15,
@@ -920,7 +1160,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Saldo restante: ${Formatters.qtyWithUnit(prod.currentStock - baseQty, prod.baseUnit)}',
+                              'Saldo restante: ${Formatters.qtyWithUnit(prod.currentStock - baseQty, prod.baseUnit)} (${Formatters.packagesBreakdown(totalBaseQty: prod.currentStock - baseQty, unitWeightInBase: prod.unitWeightInBase, presentation: prod.presentation, baseUnit: prod.baseUnit)})',
                               style: const TextStyle(fontSize: 13),
                             ),
                           ] else ...[
@@ -940,10 +1180,10 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Disponible: ${Formatters.qtyWithUnit(prod.currentStock, prod.baseUnit)}  •  Faltante: ${Formatters.qtyWithUnit(shortageQty, prod.baseUnit)}',
+                              'Solicitado: ${Formatters.qtyWithUnit(baseQty, prod.baseUnit)}  •  Disponible: ${Formatters.qtyWithUnit(prod.currentStock, prod.baseUnit)}  •  Faltante: ${Formatters.qtyWithUnit(shortageQty, prod.baseUnit)}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: 13.5,
+                                fontSize: 13,
                                 color: AppColors.danger,
                               ),
                             ),
@@ -1003,7 +1243,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // DOCUMENTO FÍSICO (FOTO DE GUÍA / FACTURA / SOLICITUD) + FIRMA + DESPACHO
+                  // DOCUMENTOS FÍSICOS (Ingresos: Guía y/o Factura — 1 o ambas; Salidas: Solicitud)
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -1023,7 +1263,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                               Expanded(
                                 child: Text(
                                   _isEntry
-                                      ? 'Foto de Guía o Factura del Proveedor'
+                                      ? 'Fotos del Proveedor (Guía y/o Factura)'
                                       : 'Foto del Documento de Solicitud',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
@@ -1033,116 +1273,39 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                               ),
                             ],
                           ),
-                          if (_isEntry) ...[
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                ChoiceChip(
-                                  label: const Text('Guía de Remisión'),
-                                  selected: _entryDocType == 'guia_proveedor',
-                                  onSelected: (_) => setState(
-                                    () => _entryDocType = 'guia_proveedor',
-                                  ),
-                                ),
-                                ChoiceChip(
-                                  label: const Text('Factura'),
-                                  selected: _entryDocType == 'factura_proveedor',
-                                  onSelected: (_) => setState(
-                                    () => _entryDocType = 'factura_proveedor',
-                                  ),
-                                ),
-                              ],
+                          const SizedBox(height: 4),
+                          Text(
+                            _isEntry
+                                ? 'Puede subir solo la Guía, solo la Factura, o ambas fotos.'
+                                : 'Tome foto de la solicitud física que le entregaron para respaldo.',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
                             ),
-                          ],
-                          const SizedBox(height: 10),
-                          if (hasDocPhoto) ...[
-                            GestureDetector(
-                              onTap: () => ImageViewerScreen.show(
-                                context,
-                                imagePath: _documentPhotoPath!,
-                                title: _isEntry
-                                    ? (_entryDocType == 'factura_proveedor'
-                                        ? 'Factura del proveedor'
-                                        : 'Guía del proveedor')
-                                    : 'Documento de solicitud',
-                                subtitle: _voucherCtrl.text.trim().isNotEmpty
-                                    ? 'Comprobante: ${_voucherCtrl.text.trim()}'
-                                    : null,
-                              ),
-                              child: Stack(
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: Image.file(
-                                      File(_documentPhotoPath!),
-                                      width: double.infinity,
-                                      height: 165,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
-                                  Positioned(
-                                    right: 8,
-                                    bottom: 8,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black54,
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.zoom_in_rounded,
-                                              color: Colors.white, size: 16),
-                                          SizedBox(width: 4),
-                                          Text(
-                                            'Tocar para ampliar',
-                                            style: TextStyle(
-                                                color: Colors.white, fontSize: 11.5),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                          ],
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: () =>
-                                      _pickDocumentPhoto(ImageSource.camera),
-                                  icon: const Icon(Icons.camera_alt_rounded, size: 18),
-                                  label: Text(hasDocPhoto ? 'Otra foto' : 'Tomar foto'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: () =>
-                                      _pickDocumentPhoto(ImageSource.gallery),
-                                  icon: const Icon(Icons.photo_library_outlined,
-                                      size: 18),
-                                  label: const Text('Galería'),
-                                ),
-                              ),
-                              if (hasDocPhoto) ...[
-                                const SizedBox(width: 6),
-                                IconButton(
-                                  tooltip: 'Quitar foto',
-                                  icon: const Icon(Icons.delete_outline,
-                                      color: AppColors.danger),
-                                  onPressed: () =>
-                                      setState(() => _documentPhotoPath = null),
-                                ),
-                              ],
-                            ],
                           ),
+                          const SizedBox(height: 10),
+                          if (_isEntry) ...[
+                            _buildPhotoSlot(
+                              title: '1. Foto de Guía de Remisión',
+                              subtitle: 'Opcional — guía entregada por el proveedor',
+                              photoPath: _documentPhotoPath,
+                              isInvoiceSlot: false,
+                            ),
+                            const SizedBox(height: 10),
+                            _buildPhotoSlot(
+                              title: '2. Foto de Factura',
+                              subtitle: 'Opcional — factura del proveedor',
+                              photoPath: _invoicePhotoPath,
+                              isInvoiceSlot: true,
+                            ),
+                          ] else ...[
+                            _buildPhotoSlot(
+                              title: 'Foto de Solicitud de Productos',
+                              subtitle: 'Opcional — documento físico recibido',
+                              photoPath: _documentPhotoPath,
+                              isInvoiceSlot: false,
+                            ),
+                          ],
                           const Divider(height: 20),
                           SwitchListTile.adaptive(
                             contentPadding: EdgeInsets.zero,
@@ -1151,7 +1314,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             title: Text(
                               _isEntry
                                   ? 'Guía / factura firmada por almacenero'
-                                  : 'Solicitud / guía firmada',
+                                  : 'Solicitud firmada',
                               style: const TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
