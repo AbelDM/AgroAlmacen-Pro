@@ -25,7 +25,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -67,9 +67,39 @@ class DatabaseHelper {
           if (oldVersion < 5) {
             await _migrateV4ToV5(db);
           }
+          if (oldVersion < 6) {
+            await _migrateV5ToV6(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _migrateV5ToV6(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(movements)');
+    final colNames = cols.map((c) => c['name'] as String).toSet();
+    if (!colNames.contains('company_signed')) {
+      await db.execute(
+        'ALTER TABLE movements ADD COLUMN company_signed INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!colNames.contains('company_signed_at')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN company_signed_at TEXT');
+    }
+    if (!colNames.contains('company_signed_by')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN company_signed_by TEXT');
+    }
+    if (!colNames.contains('delivered_to_boss')) {
+      await db.execute(
+        'ALTER TABLE movements ADD COLUMN delivered_to_boss INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!colNames.contains('delivered_to_boss_at')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN delivered_to_boss_at TEXT');
+    }
+    if (!colNames.contains('delivered_to_boss_by')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN delivered_to_boss_by TEXT');
+    }
   }
 
   Future<void> _migrateV4ToV5(Database db) async {
@@ -252,6 +282,12 @@ class DatabaseHelper {
         is_signed INTEGER NOT NULL DEFAULT 0,
         signed_at TEXT,
         signed_by TEXT,
+        company_signed INTEGER NOT NULL DEFAULT 0,
+        company_signed_at TEXT,
+        company_signed_by TEXT,
+        delivered_to_boss INTEGER NOT NULL DEFAULT 0,
+        delivered_to_boss_at TEXT,
+        delivered_to_boss_by TEXT,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
       )
     ''');
@@ -554,6 +590,8 @@ class DatabaseHelper {
     String? invoicePhotoPath,
     String? documentType,
     bool isSigned = false,
+    bool companySigned = false,
+    bool deliveredToBoss = false,
   }) async {
     if (packagesCount <= 0) {
       throw ArgumentError('La cantidad de ingreso debe ser mayor a cero.');
@@ -624,6 +662,12 @@ class DatabaseHelper {
         'is_signed': isSigned ? 1 : 0,
         'signed_at': isSigned ? now : null,
         'signed_by': isSigned ? cleanActor : null,
+        'company_signed': companySigned ? 1 : 0,
+        'company_signed_at': companySigned ? now : null,
+        'company_signed_by': companySigned ? cleanActor : null,
+        'delivered_to_boss': deliveredToBoss ? 1 : 0,
+        'delivered_to_boss_at': deliveredToBoss ? now : null,
+        'delivered_to_boss_by': deliveredToBoss ? cleanActor : null,
       });
 
       await _recalculateProductKardex(txn, productId, now);
@@ -1066,6 +1110,8 @@ class DatabaseHelper {
     String? partnerName,
     String? searchQuery,
     bool? isSignedFilter,
+    bool? companySignedFilter,
+    bool? deliveredToBossFilter,
     String? dispatchStatusFilter,
     bool onlyWithPhoto = false,
     int? limit,
@@ -1119,6 +1165,14 @@ class DatabaseHelper {
       whereParts.add('m.is_signed = ?');
       args.add(isSignedFilter ? 1 : 0);
     }
+    if (companySignedFilter != null) {
+      whereParts.add('m.company_signed = ?');
+      args.add(companySignedFilter ? 1 : 0);
+    }
+    if (deliveredToBossFilter != null) {
+      whereParts.add('m.delivered_to_boss = ?');
+      args.add(deliveredToBossFilter ? 1 : 0);
+    }
     if (dispatchStatusFilter != null && dispatchStatusFilter.isNotEmpty) {
       if (dispatchStatusFilter == 'con_deuda') {
         whereParts.add(
@@ -1170,7 +1224,8 @@ class DatabaseHelper {
   // CONTROL DE GUÍAS, FIRMAS, FOTOS DE DOCUMENTOS Y ESTADO DE DESPACHO
   // ===========================================================================
 
-  /// Marca o desmarca si el almacenero ya firmó una guía o documento de solicitud.
+  /// Marca o desmarca la firma 1: recepción para el proveedor (o firma de solicitud en salidas).
+  /// Registra exactamente quién firmó (nombre + rol) y la fecha/hora.
   Future<void> updateMovementSignature({
     required int movementId,
     required bool isSigned,
@@ -1178,12 +1233,57 @@ class DatabaseHelper {
   }) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
+    final cleanActor = actorLabel?.trim().isEmpty == true ? null : actorLabel?.trim();
     await db.update(
       'movements',
       {
         'is_signed': isSigned ? 1 : 0,
         'signed_at': isSigned ? now : null,
-        'signed_by': isSigned ? actorLabel : null,
+        'signed_by': isSigned ? cleanActor : null,
+      },
+      where: 'id = ?',
+      whereArgs: [movementId],
+    );
+  }
+
+  /// Marca o desmarca la firma 2 (copia interna para la empresa) en un ingreso.
+  /// Registra quién firmó (Ayudante, Jefe o Super Admin) y la fecha/hora.
+  Future<void> updateMovementCompanySignature({
+    required int movementId,
+    required bool companySigned,
+    String? actorLabel,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final cleanActor = actorLabel?.trim().isEmpty == true ? null : actorLabel?.trim();
+    await db.update(
+      'movements',
+      {
+        'company_signed': companySigned ? 1 : 0,
+        'company_signed_at': companySigned ? now : null,
+        'company_signed_by': companySigned ? cleanActor : null,
+      },
+      where: 'id = ?',
+      whereArgs: [movementId],
+    );
+  }
+
+  /// Marca o desmarca el paso 3: entrega de la guía/factura firmada al Jefe de Almacén.
+  /// Registra quién realizó la entrega o confirmó la recepción y la fecha/hora.
+  Future<void> updateMovementBossDelivery({
+    required int movementId,
+    required bool deliveredToBoss,
+    String? actorLabel,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final cleanActor = actorLabel?.trim().isEmpty == true ? null : actorLabel?.trim();
+    await db.update(
+      'movements',
+      {
+        'delivered_to_boss': deliveredToBoss ? 1 : 0,
+        'delivered_to_boss_at': deliveredToBoss ? now : null,
+        'delivered_to_boss_by': deliveredToBoss ? cleanActor : null,
       },
       where: 'id = ?',
       whereArgs: [movementId],
@@ -1304,7 +1404,8 @@ class DatabaseHelper {
     await db.update('movements', values, where: 'id = ?', whereArgs: [movementId]);
   }
 
-  /// Resumen rápido de guías recibidas, firmadas, salidas despachadas y con deuda.
+  /// Resumen rápido de guías recibidas, doble firma (proveedor + empresa),
+  /// entregas al Jefe de Almacén, salidas despachadas y con deuda.
   Future<GuidesSummary> getGuidesSummary() async {
     final db = await database;
     final rows = await db.rawQuery('''
@@ -1312,6 +1413,9 @@ class DatabaseHelper {
         SUM(CASE WHEN m.movement_type = 'ingreso' THEN 1 ELSE 0 END) AS total_received,
         SUM(CASE WHEN m.movement_type = 'ingreso' AND m.is_signed = 1 THEN 1 ELSE 0 END) AS signed_received,
         SUM(CASE WHEN m.movement_type = 'ingreso' AND m.is_signed = 0 THEN 1 ELSE 0 END) AS unsigned_received,
+        SUM(CASE WHEN m.movement_type = 'ingreso' AND m.company_signed = 1 THEN 1 ELSE 0 END) AS company_signed_received,
+        SUM(CASE WHEN m.movement_type = 'ingreso' AND m.delivered_to_boss = 1 THEN 1 ELSE 0 END) AS delivered_to_boss_received,
+        SUM(CASE WHEN m.movement_type = 'ingreso' AND m.delivered_to_boss = 0 THEN 1 ELSE 0 END) AS pending_boss_delivery,
         SUM(CASE WHEN m.movement_type = 'salida' THEN 1 ELSE 0 END) AS total_exits,
         SUM(CASE WHEN m.movement_type = 'salida'
                   AND m.dispatch_status = 'despachado'
@@ -1334,6 +1438,9 @@ class DatabaseHelper {
       totalReceivedGuides: readInt('total_received'),
       signedReceivedGuides: readInt('signed_received'),
       unsignedReceivedGuides: readInt('unsigned_received'),
+      companySignedGuides: readInt('company_signed_received'),
+      deliveredToBossGuides: readInt('delivered_to_boss_received'),
+      pendingBossDeliveryGuides: readInt('pending_boss_delivery'),
       totalExitRequests: readInt('total_exits'),
       dispatchedExits: readInt('dispatched_exits'),
       pendingDispatchExits: readInt('pending_exits'),

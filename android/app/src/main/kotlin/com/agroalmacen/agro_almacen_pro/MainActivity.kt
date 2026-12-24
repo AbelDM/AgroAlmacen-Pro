@@ -29,9 +29,9 @@ class MainActivity : FlutterActivity() {
                     "getAppVersion" -> {
                         try {
                             val pkgInfo = packageManager.getPackageInfo(packageName, 0)
-                            result.success(pkgInfo.versionName ?: "1.4.0")
+                            result.success(pkgInfo.versionName ?: "1.5.0")
                         } catch (e: Exception) {
-                            result.success("1.4.0")
+                            result.success("1.5.0")
                         }
                     }
 

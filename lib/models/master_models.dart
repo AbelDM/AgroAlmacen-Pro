@@ -81,8 +81,11 @@ class MovementResult {
 
 class GuidesSummary {
   final int totalReceivedGuides; // Ingresos de proveedor
-  final int signedReceivedGuides;
+  final int signedReceivedGuides; // Firma 1: Proveedor
   final int unsignedReceivedGuides;
+  final int companySignedGuides; // Firma 2: Empresa
+  final int deliveredToBossGuides; // Paso 3: Entregadas firmadas al Jefe
+  final int pendingBossDeliveryGuides;
   final int totalExitRequests; // Salidas registradas
   final int dispatchedExits;
   final int pendingDispatchExits;
@@ -93,6 +96,9 @@ class GuidesSummary {
     required this.totalReceivedGuides,
     required this.signedReceivedGuides,
     required this.unsignedReceivedGuides,
+    this.companySignedGuides = 0,
+    this.deliveredToBossGuides = 0,
+    this.pendingBossDeliveryGuides = 0,
     required this.totalExitRequests,
     required this.dispatchedExits,
     required this.pendingDispatchExits,

@@ -666,10 +666,121 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                           color: AppColors.textSecondary,
                         ),
                       ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _driveStatus.nextSyncHint,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _driveStatus.isAutoSyncActive
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                        ),
+                      ),
                     ],
                   ),
                 ),
+                if (_driveStatus.lastAutoSyncError != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warningContainer,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.warning),
+                    ),
+                    child: Text(
+                      _driveStatus.lastAutoSyncError!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF92400E),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryContainer.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        value: _driveStatus.autoSyncEnabled,
+                        onChanged: _backupBusy
+                            ? null
+                            : (v) async {
+                                await DriveSyncService.setAutoSyncEnabled(v);
+                                final s = await DriveSyncService.getStatus();
+                                if (mounted) setState(() => _driveStatus = s);
+                              },
+                        title: const Text(
+                          'Sincronización automática',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Text(
+                          _driveStatus.isLinked
+                              ? (_driveStatus.autoSyncEnabled
+                                  ? 'Después de la 1ra vinculación, respalda automáticamente.'
+                                  : 'Pausada (solo sincronización manual).')
+                              : 'Se activará automáticamente al vincular Drive por primera vez.',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                      if (_driveStatus.autoSyncEnabled) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                          '¿Cada cuánto tiempo sincronizar?',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: DriveSyncStatus.intervalOptionsMinutes
+                              .map((mins) {
+                            return ChoiceChip(
+                              label: Text(
+                                DriveSyncStatus.formatInterval(mins),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected:
+                                  _driveStatus.autoSyncIntervalMinutes == mins,
+                              onSelected: _backupBusy
+                                  ? null
+                                  : (_) async {
+                                      await DriveSyncService
+                                          .setAutoSyncIntervalMinutes(mins);
+                                      final s =
+                                          await DriveSyncService.getStatus();
+                                      if (mounted) {
+                                        setState(() => _driveStatus = s);
+                                      }
+                                    },
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   value: _driveStatus.includePhotos,
@@ -701,7 +812,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                     label: Text(
                       _driveStatus.isLinked
                           ? 'Sincronizar ahora con Google Drive'
-                          : 'Vincular y Guardar en Google Drive',
+                          : 'Vincular y Guardar en Google Drive (1ra vez)',
                     ),
                   ),
                 ),
@@ -841,7 +952,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.4.0 • Offline-First SQLite + Google Drive\nGestión de Kardex agrícola con salidas por presentaciones enteras o peso/volumen, doble foto de Guía y Factura, calculadora de pesaje, fotos ampliables, control de firmas y despachos, deudas, reportes PDF / Excel y sincronización con Google Drive.',
+                  'Versión 1.5.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con sincronización automática configurable en Google Drive, doble firma en ingresos (Proveedor + Empresa) con registro de firmante y entrega al Jefe de Almacén, salidas por presentaciones enteras o peso/volumen, doble foto de Guía y Factura, calculadora de pesaje, deudas y reportes PDF / Excel.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),

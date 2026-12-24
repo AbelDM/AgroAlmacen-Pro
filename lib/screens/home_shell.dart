@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../database/database_helper.dart';
 import '../models/app_user.dart';
 import '../services/auth_service.dart';
+import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'catalog_screen.dart';
@@ -23,7 +24,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
   int _refreshToken = 0;
   int _activeDebtCount = 0;
@@ -42,7 +43,23 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshBadge();
+    DriveAutoSyncController.instance.start();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    DriveAutoSyncController.instance.stop();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      DriveAutoSyncController.instance.onAppResumed();
+    }
   }
 
   Future<void> _refreshBadge() async {
@@ -58,6 +75,7 @@ class _HomeShellState extends State<HomeShell> {
   void _triggerGlobalRefresh() {
     setState(() => _refreshToken++);
     _refreshBadge();
+    DriveAutoSyncController.instance.notifyLocalDataChanged();
   }
 
   void _navigateToTab(int index) {

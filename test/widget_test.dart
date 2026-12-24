@@ -1,5 +1,6 @@
 import 'package:agro_almacen_pro/database/database_helper.dart';
 import 'package:agro_almacen_pro/models/app_user.dart';
+import 'package:agro_almacen_pro/services/drive_sync_service.dart';
 import 'package:agro_almacen_pro/services/report_service.dart';
 import 'package:agro_almacen_pro/services/unit_converter.dart';
 import 'package:agro_almacen_pro/services/update_service.dart';
@@ -806,6 +807,156 @@ void main() {
           .first;
       expect(restoredEntry.documentPhotoPath, '/tmp/guia_200.jpg');
       expect(restoredEntry.invoicePhotoPath, '/tmp/factura_88.jpg');
+    });
+
+    test('v1.5.0: doble firma en ingresos (Proveedor + Empresa), entrega al Jefe, registro de firmante y backup JSON', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final ayudante = (await db.authenticate('ayudante', '1234'))!;
+      final jefe = (await db.authenticate('jefe', '1234'))!;
+      final ayudanteLabel = '${ayudante.fullName} (${ayudante.role.label})';
+      final jefeLabel = '${jefe.fullName} (${jefe.role.label})';
+
+      final urea = (await db.getProducts()).firstWhere((p) => p.name == 'Urea');
+
+      // 1. Ayudante recibe producto y firma Paso 1 (para el proveedor)
+      final entry1 = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-24',
+        voucherNumber: 'GR-0501',
+        partnerName: 'AgroProveedor SAC',
+        packagesCount: 3,
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        createdByUser: ayudanteLabel,
+        isSigned: true,
+      );
+      expect(entry1.movement.isSigned, isTrue);
+      expect(entry1.movement.signedBy, ayudanteLabel);
+      expect(entry1.movement.signedAt, isNotNull);
+      expect(entry1.movement.companySigned, isFalse);
+      expect(entry1.movement.deliveredToBoss, isFalse);
+      expect(entry1.movement.isEntryWorkflowComplete, isFalse);
+
+      // 2. Ayudante firma Paso 2 (para la empresa) y marca Paso 3 (entregado firmado al Jefe)
+      await db.updateMovementCompanySignature(
+        movementId: entry1.movement.id!,
+        companySigned: true,
+        actorLabel: ayudanteLabel,
+      );
+      await db.updateMovementBossDelivery(
+        movementId: entry1.movement.id!,
+        deliveredToBoss: true,
+        actorLabel: ayudanteLabel,
+      );
+
+      final mov1Updated = (await db.getMovements(
+        productId: urea.id!,
+        searchQuery: 'GR-0501',
+      ))
+          .first;
+      expect(mov1Updated.companySigned, isTrue);
+      expect(mov1Updated.companySignedBy, ayudanteLabel);
+      expect(mov1Updated.companySignedAt, isNotNull);
+      expect(mov1Updated.deliveredToBoss, isTrue);
+      expect(mov1Updated.deliveredToBossBy, ayudanteLabel);
+      expect(mov1Updated.deliveredToBossAt, isNotNull);
+      expect(mov1Updated.isEntryWorkflowComplete, isTrue);
+
+      // 3. Un segundo ingreso donde el Jefe de Almacén firma para proveedor y empresa,
+      //    y queda pendiente de entrega/archivo final
+      final entry2 = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-24',
+        voucherNumber: 'GR-0502',
+        partnerName: 'AgroProveedor SAC',
+        packagesCount: 2,
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Posada',
+        createdByUser: jefeLabel,
+        isSigned: true,
+        companySigned: true,
+        deliveredToBoss: false,
+      );
+      expect(entry2.movement.signedBy, jefeLabel);
+      expect(entry2.movement.companySignedBy, jefeLabel);
+      expect(entry2.movement.deliveredToBoss, isFalse);
+      expect(entry2.movement.isEntryWorkflowComplete, isFalse);
+
+      // 4. Verificar contadores de GuidesSummary y filtros específicos
+      final summary = await db.getGuidesSummary();
+      expect(summary.totalReceivedGuides, 2);
+      expect(summary.signedReceivedGuides, 2);
+      expect(summary.companySignedGuides, 2);
+      expect(summary.deliveredToBossGuides, 1);
+      expect(summary.pendingBossDeliveryGuides, 1);
+
+      final pendingBoss = await db.getMovements(
+        movementType: 'ingreso',
+        includeInitialStockInEntries: false,
+        deliveredToBossFilter: false,
+      );
+      expect(pendingBoss.length, 1);
+      expect(pendingBoss.first.voucherNumber, 'GR-0502');
+
+      // 5. Respaldo JSON y restauración conserva las 6 nuevas columnas v6
+      final json = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(json);
+
+      final restored1 = (await db2.getMovements(searchQuery: 'GR-0501')).first;
+      expect(restored1.isEntryWorkflowComplete, isTrue);
+      expect(restored1.signedBy, ayudanteLabel);
+      expect(restored1.companySignedBy, ayudanteLabel);
+      expect(restored1.deliveredToBossBy, ayudanteLabel);
+
+      final restored2 = (await db2.getMovements(searchQuery: 'GR-0502')).first;
+      expect(restored2.signedBy, jefeLabel);
+      expect(restored2.companySignedBy, jefeLabel);
+      expect(restored2.deliveredToBoss, isFalse);
+    });
+
+    test('v1.5.0: Google Drive auto-sync persiste frecuencia y calcula isAutoSyncDue correctamente', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      // Por defecto no está vinculado -> autoSync activo es false
+      var status = await DriveSyncService.getStatus(dbHelper: db);
+      expect(status.isLinked, isFalse);
+      expect(status.isAutoSyncActive, isFalse);
+      expect(status.autoSyncIntervalMinutes, 30);
+      expect(status.isAutoSyncDue(), isFalse);
+
+      // Simular vinculación de la 1ra sincronización en Google Drive
+      final t0 = DateTime(2026, 12, 24, 10, 0);
+      await db.setSetting('drive_file_uri', 'content://com.google.android.apps.docs.storage/123');
+      await db.setSetting('drive_file_name', 'AgroAlmacen_DriveSync.json');
+      await db.setSetting('drive_last_sync_at', t0.toIso8601String());
+
+      status = await DriveSyncService.getStatus(dbHelper: db);
+      expect(status.isLinked, isTrue);
+      expect(status.isAutoSyncActive, isTrue);
+      expect(status.intervalLabel, 'Cada 30 min');
+
+      // Antes de los 30 min -> no corresponde aún; a los 30 min -> sí corresponde
+      expect(status.isAutoSyncDue(now: t0.add(const Duration(minutes: 29))), isFalse);
+      expect(status.isAutoSyncDue(now: t0.add(const Duration(minutes: 30))), isTrue);
+
+      // Cambiar frecuencia a 15 minutos
+      await DriveSyncService.setAutoSyncIntervalMinutes(15, dbHelper: db);
+      status = await DriveSyncService.getStatus(dbHelper: db);
+      expect(status.autoSyncIntervalMinutes, 15);
+      expect(status.intervalLabel, 'Cada 15 min');
+      expect(status.isAutoSyncDue(now: t0.add(const Duration(minutes: 14))), isFalse);
+      expect(status.isAutoSyncDue(now: t0.add(const Duration(minutes: 15))), isTrue);
+
+      // Pausar auto-sincronización -> nunca se dispara sola
+      await DriveSyncService.setAutoSyncEnabled(false, dbHelper: db);
+      status = await DriveSyncService.getStatus(dbHelper: db);
+      expect(status.isAutoSyncActive, isFalse);
+      expect(status.isAutoSyncDue(now: t0.add(const Duration(hours: 5))), isFalse);
     });
   });
 }

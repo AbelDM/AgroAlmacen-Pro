@@ -58,6 +58,8 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
   String? _documentPhotoPath;
   String? _invoicePhotoPath;
   bool _isSigned = false;
+  bool _companySigned = false;
+  bool _deliveredToBoss = false;
   bool _markDispatched = true;
 
   List<Product> _products = [];
@@ -474,6 +476,8 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           documentPhotoPath: _documentPhotoPath,
           invoicePhotoPath: _invoicePhotoPath,
           isSigned: _isSigned,
+          companySigned: _companySigned,
+          deliveredToBoss: _deliveredToBoss,
         );
 
         if (!mounted) return;
@@ -1307,26 +1311,137 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                           ],
                           const Divider(height: 20),
-                          SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            value: _isSigned,
-                            onChanged: (v) => setState(() => _isSigned = v),
-                            title: Text(
-                              _isEntry
-                                  ? 'Guía / factura firmada por almacenero'
-                                  : 'Solicitud firmada',
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
+                          if (_isEntry) ...[
+                            Builder(
+                              builder: (_) {
+                                final cu = AuthService.instance.currentUser;
+                                final signerText = cu != null
+                                    ? '${cu.fullName} (${cu.role.label})'
+                                    : 'Usuario actual';
+                                final isBossRole = cu != null &&
+                                    (cu.role.isWarehouseManager ||
+                                        cu.role.isSuperAdmin);
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primaryContainer
+                                            .withValues(alpha: 0.55),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.badge_outlined,
+                                            size: 18,
+                                            color: AppColors.primary,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Firmas registradas a nombre de: $signerText',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    SwitchListTile.adaptive(
+                                      contentPadding: EdgeInsets.zero,
+                                      value: _isSigned,
+                                      onChanged: (v) =>
+                                          setState(() => _isSigned = v),
+                                      title: const Text(
+                                        '1. Firmado para el proveedor',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        _isSigned
+                                            ? 'Firmado al recibir la mercadería del proveedor.'
+                                            : 'Pendiente — podrás firmarlo luego en Control de Guías.',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                    SwitchListTile.adaptive(
+                                      contentPadding: EdgeInsets.zero,
+                                      value: _companySigned,
+                                      onChanged: (v) =>
+                                          setState(() => _companySigned = v),
+                                      title: const Text(
+                                        '2. Firmado para la empresa',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        _companySigned
+                                            ? 'Copia interna firmada para la empresa.'
+                                            : 'Pendiente de firma interna para la empresa.',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                    SwitchListTile.adaptive(
+                                      contentPadding: EdgeInsets.zero,
+                                      value: _deliveredToBoss,
+                                      onChanged: (v) =>
+                                          setState(() => _deliveredToBoss = v),
+                                      title: Text(
+                                        isBossRole
+                                            ? '3. Recibido firmado por Jefe de Almacén'
+                                            : '3. Entregado firmado al Jefe de Almacén',
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        _deliveredToBoss
+                                            ? (isBossRole
+                                                ? 'Confirmado como recibido por Jefatura.'
+                                                : 'Marcado como entregado firmado al Jefe.')
+                                            : 'Pendiente de entregar al Jefe (puedes marcarlo luego).',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ] else ...[
+                            SwitchListTile.adaptive(
+                              contentPadding: EdgeInsets.zero,
+                              value: _isSigned,
+                              onChanged: (v) => setState(() => _isSigned = v),
+                              title: const Text(
+                                'Solicitud firmada',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                _isSigned
+                                    ? 'Quedará registrada como FIRMADA.'
+                                    : 'Quedará pendiente de firma (podrá firmarla luego en Control de Guías).',
+                                style: const TextStyle(fontSize: 12),
                               ),
                             ),
-                            subtitle: Text(
-                              _isSigned
-                                  ? 'Quedará registrada como FIRMADA.'
-                                  : 'Quedará pendiente de firma (podrá firmarla luego en Control de Guías).',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ),
+                          ],
                           if (!_isEntry && !isShortage)
                             SwitchListTile.adaptive(
                               contentPadding: EdgeInsets.zero,

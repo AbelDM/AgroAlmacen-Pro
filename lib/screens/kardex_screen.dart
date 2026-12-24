@@ -258,11 +258,30 @@ class _KardexScreenState extends State<KardexScreen> {
                 ),
               if (m.isExit)
                 _detailRow('Estado de despacho:', m.dispatchStatusLabel),
-              if (!m.isInitialStock)
+              if (m.isSupplierEntry) ...[
+                _detailRow(
+                  '1. Firma Proveedor:',
+                  m.isSigned
+                      ? 'Firmado${m.signedBy != null ? ' por ${m.signedBy}' : ''}${m.signedAt != null ? ' • ${Formatters.dateTimeDisplay(m.signedAt!)}' : ''}'
+                      : 'Pendiente de firma',
+                ),
+                _detailRow(
+                  '2. Firma Empresa:',
+                  m.companySigned
+                      ? 'Firmado${m.companySignedBy != null ? ' por ${m.companySignedBy}' : ''}${m.companySignedAt != null ? ' • ${Formatters.dateTimeDisplay(m.companySignedAt!)}' : ''}'
+                      : 'Pendiente de firma',
+                ),
+                _detailRow(
+                  '3. Entrega al Jefe:',
+                  m.deliveredToBoss
+                      ? 'Entregado firmado${m.deliveredToBossBy != null ? ' (${m.deliveredToBossBy})' : ''}${m.deliveredToBossAt != null ? ' • ${Formatters.dateTimeDisplay(m.deliveredToBossAt!)}' : ''}'
+                      : 'Pendiente de entrega al Jefe',
+                ),
+              ] else if (!m.isInitialStock)
                 _detailRow(
                   'Firma:',
                   m.isSigned
-                      ? 'Firmada${m.signedBy != null ? ' por ${m.signedBy}' : ''}'
+                      ? 'Firmada${m.signedBy != null ? ' por ${m.signedBy}' : ''}${m.signedAt != null ? ' • ${Formatters.dateTimeDisplay(m.signedAt!)}' : ''}'
                       : 'Pendiente de firma',
                 ),
               _detailRow(
@@ -347,7 +366,7 @@ class _KardexScreenState extends State<KardexScreen> {
                 ),
               ],
 
-              // Acciones operativas rápidas sobre guía/factura/despacho
+              // Acciones operativas rápidas sobre guía/factura/firmas/despacho
               if (!m.isInitialStock && m.id != null) ...[
                 const SizedBox(height: 14),
                 Wrap(
@@ -370,9 +389,64 @@ class _KardexScreenState extends State<KardexScreen> {
                         size: 18,
                       ),
                       label: Text(
-                        m.isSigned ? 'Quitar firma' : 'Marcar como firmada',
+                        m.isSupplierEntry
+                            ? (m.isSigned ? '1. Prov. ✓' : '1. Firmar Prov.')
+                            : (m.isSigned ? 'Quitar firma' : 'Marcar como firmada'),
                       ),
                     ),
+                    if (m.isSupplierEntry) ...[
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await DatabaseHelper.instance
+                              .updateMovementCompanySignature(
+                            movementId: m.id!,
+                            companySigned: !m.companySigned,
+                            actorLabel: _actorLabel,
+                          );
+                          await _load();
+                          widget.onDataChanged();
+                        },
+                        icon: Icon(
+                          m.companySigned
+                              ? Icons.verified_rounded
+                              : Icons.business_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          m.companySigned
+                              ? '2. Empresa ✓'
+                              : '2. Firmar Empresa',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await DatabaseHelper.instance
+                              .updateMovementBossDelivery(
+                            movementId: m.id!,
+                            deliveredToBoss: !m.deliveredToBoss,
+                            actorLabel: _actorLabel,
+                          );
+                          await _load();
+                          widget.onDataChanged();
+                        },
+                        icon: Icon(
+                          m.deliveredToBoss
+                              ? Icons.assignment_turned_in_rounded
+                              : Icons.send_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          m.deliveredToBoss
+                              ? '3. Entregado al Jefe ✓'
+                              : ((user?.role.isWarehouseManager ?? false) ||
+                                      (user?.role.isSuperAdmin ?? false)
+                                  ? '3. Confirmar recibido (Jefe)'
+                                  : '3. Entregar al Jefe'),
+                        ),
+                      ),
+                    ],
                     if (m.isExit && !m.isDispatchWithDebt)
                       OutlinedButton.icon(
                         onPressed: () async {
@@ -674,15 +748,48 @@ class _KardexScreenState extends State<KardexScreen> {
                                         spacing: 6,
                                         runSpacing: 4,
                                         children: [
-                                          _chip(
-                                            m.isSigned ? 'Firmada ✓' : 'Sin firmar',
-                                            m.isSigned
-                                                ? AppColors.primary
-                                                : AppColors.warning,
-                                            m.isSigned
-                                                ? AppColors.primaryContainer
-                                                : AppColors.warningContainer,
-                                          ),
+                                          if (m.isSupplierEntry) ...[
+                                            _chip(
+                                              m.isSigned ? 'Prov. ✓' : 'Prov. pend.',
+                                              m.isSigned
+                                                  ? AppColors.primary
+                                                  : AppColors.warning,
+                                              m.isSigned
+                                                  ? AppColors.primaryContainer
+                                                  : AppColors.warningContainer,
+                                            ),
+                                            _chip(
+                                              m.companySigned
+                                                  ? 'Empresa ✓'
+                                                  : 'Empresa pend.',
+                                              m.companySigned
+                                                  ? AppColors.primary
+                                                  : AppColors.warning,
+                                              m.companySigned
+                                                  ? AppColors.primaryContainer
+                                                  : AppColors.warningContainer,
+                                            ),
+                                            _chip(
+                                              m.deliveredToBoss
+                                                  ? 'Jefe ✓'
+                                                  : 'Entregar al Jefe',
+                                              m.deliveredToBoss
+                                                  ? AppColors.info
+                                                  : AppColors.textSecondary,
+                                              m.deliveredToBoss
+                                                  ? AppColors.infoContainer
+                                                  : AppColors.surface,
+                                            ),
+                                          ] else
+                                            _chip(
+                                              m.isSigned ? 'Firmada ✓' : 'Sin firmar',
+                                              m.isSigned
+                                                  ? AppColors.primary
+                                                  : AppColors.warning,
+                                              m.isSigned
+                                                  ? AppColors.primaryContainer
+                                                  : AppColors.warningContainer,
+                                            ),
                                           if (m.isExit)
                                             _chip(
                                               m.isDispatchWithDebt
@@ -711,6 +818,21 @@ class _KardexScreenState extends State<KardexScreen> {
                                             ),
                                         ],
                                       ),
+                                      if (m.isSupplierEntry &&
+                                          (m.signedBy != null ||
+                                              m.companySignedBy != null))
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 4),
+                                          child: Text(
+                                            'Firmó: ${m.signedBy ?? m.companySignedBy}',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.textSecondary,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
                                     ],
                                     if (m.hadShortage)
                                       Padding(

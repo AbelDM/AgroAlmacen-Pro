@@ -6,6 +6,7 @@ import '../models/master_models.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
 import '../services/auth_service.dart';
+import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
@@ -42,12 +43,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<WarehouseDebt> _activeDebts = [];
   List<Product> _searchResults = [];
   int _pendingInitialStockCount = 0;
+  DriveSyncStatus _driveStatus = const DriveSyncStatus();
   UpdateInfo? _availableUpdate;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    DriveAutoSyncController.instance.statusRevision.addListener(_refreshDriveStatus);
     _load();
     _checkUpdatesSilently();
   }
@@ -62,8 +65,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    DriveAutoSyncController.instance.statusRevision.removeListener(_refreshDriveStatus);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshDriveStatus() async {
+    final s = await DriveSyncService.getStatus();
+    if (mounted) setState(() => _driveStatus = s);
   }
 
   Future<void> _checkUpdatesSilently() async {
@@ -79,6 +88,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final recent = await DatabaseHelper.instance.getMovements(limit: 6);
     final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
     final allProducts = await DatabaseHelper.instance.getProducts();
+    final driveStatus = await DriveSyncService.getStatus();
     final pendingInitial = allProducts.where((p) => !p.initialStockSet).length;
     if (mounted) {
       setState(() {
@@ -86,6 +96,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _recentMovements = recent;
         _activeDebts = debts;
         _pendingInitialStockCount = pendingInitial;
+        _driveStatus = driveStatus;
         _loading = false;
       });
     }
@@ -395,11 +406,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(0, 42),
                   backgroundColor: Colors.white,
-                  foregroundColor: AppColors.info,
+                  foregroundColor: _driveStatus.lastAutoSyncError != null
+                      ? AppColors.warning
+                      : (_driveStatus.isAutoSyncActive
+                          ? AppColors.primary
+                          : AppColors.info),
                 ),
                 onPressed: widget.onOpenDriveSync,
-                icon: const Icon(Icons.add_to_drive_rounded, size: 20),
-                label: const Text('Sincronizar con Google Drive'),
+                icon: Icon(
+                  _driveStatus.lastAutoSyncError != null
+                      ? Icons.cloud_off_rounded
+                      : (_driveStatus.isAutoSyncActive
+                          ? Icons.cloud_done_rounded
+                          : Icons.add_to_drive_rounded),
+                  size: 20,
+                ),
+                label: Text(
+                  _driveStatus.lastAutoSyncError != null
+                      ? 'Google Drive • Revisar vínculo'
+                      : (_driveStatus.isAutoSyncActive
+                          ? 'Google Drive • Auto (${_driveStatus.intervalLabel})'
+                          : (_driveStatus.isLinked
+                              ? 'Google Drive • Solo manual'
+                              : 'Sincronizar con Google Drive (1ra vez)')),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
           ],

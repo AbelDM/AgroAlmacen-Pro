@@ -31,7 +31,18 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
   @override
   void initState() {
     super.initState();
+    DriveAutoSyncController.instance.statusRevision.addListener(_onAutoSyncChanged);
     _loadStatus();
+  }
+
+  @override
+  void dispose() {
+    DriveAutoSyncController.instance.statusRevision.removeListener(_onAutoSyncChanged);
+    super.dispose();
+  }
+
+  void _onAutoSyncChanged() {
+    if (mounted) _loadStatus();
   }
 
   Future<void> _loadStatus() async {
@@ -356,6 +367,143 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
                                   color: AppColors.textSecondary,
                                 ),
                               ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _status.nextSyncHint,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: _status.isAutoSyncActive
+                                      ? AppColors.primary
+                                      : AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_status.lastAutoSyncError != null) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.warningContainer,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.warning),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 18,
+                                      color: AppColors.warning,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        _status.lastAutoSyncError!,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF92400E),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _syncMovements(forceNewFile: true),
+                                    icon: const Icon(Icons.link_rounded, size: 16),
+                                    label: const Text('Re-vincular Google Drive'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        // Sincronización automática configurable
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryContainer.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppColors.primary.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SwitchListTile.adaptive(
+                                contentPadding: EdgeInsets.zero,
+                                value: _status.autoSyncEnabled,
+                                onChanged: _busy
+                                    ? null
+                                    : (v) async {
+                                        await DriveSyncService.setAutoSyncEnabled(v);
+                                        await _loadStatus();
+                                      },
+                                title: const Text(
+                                  'Sincronización automática',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  _status.isLinked
+                                      ? (_status.autoSyncEnabled
+                                          ? 'Después de la 1ra vinculación, respalda automáticamente.'
+                                          : 'Pausada — solo sincronizará cuando toques el botón.')
+                                      : 'Se activará automáticamente al vincular Drive por primera vez.',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                              ),
+                              if (_status.autoSyncEnabled) ...[
+                                const SizedBox(height: 4),
+                                const Text(
+                                  '¿Cada cuánto tiempo sincronizar?',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: DriveSyncStatus.intervalOptionsMinutes
+                                      .map((mins) {
+                                    final selected =
+                                        _status.autoSyncIntervalMinutes == mins;
+                                    return ChoiceChip(
+                                      label: Text(
+                                        DriveSyncStatus.formatInterval(mins),
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                      selected: selected,
+                                      onSelected: _busy
+                                          ? null
+                                          : (_) async {
+                                              await DriveSyncService
+                                                  .setAutoSyncIntervalMinutes(mins);
+                                              await _loadStatus();
+                                            },
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -387,7 +535,7 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
                             label: Text(
                               _status.isLinked
                                   ? 'Sincronizar ahora con Google Drive'
-                                  : 'Vincular y Guardar en Google Drive',
+                                  : 'Vincular y Guardar en Google Drive (1ra vez)',
                             ),
                           ),
                         ),
