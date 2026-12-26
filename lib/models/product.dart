@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../services/unit_converter.dart';
 import '../theme/app_theme.dart';
 
@@ -9,7 +11,8 @@ class Product {
   final double unitWeight; // Valor en presentationUnit (ej: 50, 25, 12.5, 20)
   final String presentationUnit; // 'kg' | 'g' | 'L'
   final String baseUnit; // 'kg' | 'L'
-  final String? photoPath;
+  final String? photoPath; // Foto principal / portada
+  final List<String> extraPhotoPaths; // Fotos adicionales (otros diseños/proveedores)
   final double minStock; // Umbral opcional en baseUnit
   final double currentStock; // Saldo físico actual en baseUnit
   final bool initialStockSet; // Si el Jefe ya registró el stock inicial (única vez)
@@ -29,6 +32,7 @@ class Product {
     required this.presentationUnit,
     required this.baseUnit,
     this.photoPath,
+    this.extraPhotoPaths = const [],
     this.minStock = 0,
     this.currentStock = 0,
     this.initialStockSet = false,
@@ -39,6 +43,23 @@ class Product {
     required this.createdAt,
     required this.updatedAt,
   });
+
+  /// Todas las fotos registradas del producto (principal + presentaciones adicionales).
+  List<String> get allPhotoPaths {
+    final result = <String>[];
+    if (photoPath != null && photoPath!.trim().isNotEmpty) {
+      result.add(photoPath!.trim());
+    }
+    for (final p in extraPhotoPaths) {
+      final clean = p.trim();
+      if (clean.isNotEmpty && !result.contains(clean)) {
+        result.add(clean);
+      }
+    }
+    return result;
+  }
+
+  int get photosCount => allPhotoPaths.length;
 
   /// Peso o volumen de 1 presentación expresado en `baseUnit` (`kg` o `L`).
   double get unitWeightInBase =>
@@ -94,6 +115,7 @@ class Product {
     String? baseUnit,
     String? photoPath,
     bool clearPhoto = false,
+    List<String>? extraPhotoPaths,
     double? minStock,
     double? currentStock,
     bool? initialStockSet,
@@ -113,6 +135,7 @@ class Product {
       presentationUnit: presentationUnit ?? this.presentationUnit,
       baseUnit: baseUnit ?? this.baseUnit,
       photoPath: clearPhoto ? null : (photoPath ?? this.photoPath),
+      extraPhotoPaths: extraPhotoPaths ?? this.extraPhotoPaths,
       minStock: minStock ?? this.minStock,
       currentStock: currentStock ?? this.currentStock,
       initialStockSet: initialStockSet ?? this.initialStockSet,
@@ -125,7 +148,30 @@ class Product {
     );
   }
 
+  static List<String> decodeExtraPhotos(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is List) {
+      return raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+    }
+    final str = raw.toString().trim();
+    if (str.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(str);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
   Map<String, Object?> toMap() {
+    final cleanedExtras = extraPhotoPaths
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty && e != photoPath?.trim())
+        .toList();
     return {
       if (id != null) 'id': id,
       'name': name,
@@ -135,6 +181,7 @@ class Product {
       'presentation_unit': presentationUnit,
       'base_unit': baseUnit,
       'photo_path': photoPath,
+      'extra_photo_paths': cleanedExtras.isEmpty ? null : jsonEncode(cleanedExtras),
       'min_stock': minStock,
       'current_stock': UnitConverter.roundQty(currentStock),
       'initial_stock_set': initialStockSet ? 1 : 0,
@@ -156,6 +203,7 @@ class Product {
       presentationUnit: map['presentation_unit'] as String,
       baseUnit: map['base_unit'] as String,
       photoPath: map['photo_path'] as String?,
+      extraPhotoPaths: decodeExtraPhotos(map['extra_photo_paths']),
       minStock: ((map['min_stock'] as num?) ?? 0).toDouble(),
       currentStock: ((map['current_stock'] as num?) ?? 0).toDouble(),
       initialStockSet: ((map['initial_stock_set'] as num?) ?? 0).toInt() == 1,

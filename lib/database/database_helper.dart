@@ -25,7 +25,12 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 6;
+  static const int _dbVersion = 7;
+
+  static String _nowTimeHm() {
+    final now = DateTime.now();
+    return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+  }
 
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
@@ -70,9 +75,32 @@ class DatabaseHelper {
           if (oldVersion < 6) {
             await _migrateV5ToV6(db);
           }
+          if (oldVersion < 7) {
+            await _migrateV6ToV7(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _migrateV6ToV7(Database db) async {
+    final prodCols = await db.rawQuery('PRAGMA table_info(products)');
+    final prodNames = prodCols.map((c) => c['name'] as String).toSet();
+    if (!prodNames.contains('extra_photo_paths')) {
+      await db.execute('ALTER TABLE products ADD COLUMN extra_photo_paths TEXT');
+    }
+
+    final movCols = await db.rawQuery('PRAGMA table_info(movements)');
+    final movNames = movCols.map((c) => c['name'] as String).toSet();
+    if (!movNames.contains('movement_time')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN movement_time TEXT');
+    }
+    if (!movNames.contains('updated_at')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN updated_at TEXT');
+    }
+    if (!movNames.contains('updated_by_user')) {
+      await db.execute('ALTER TABLE movements ADD COLUMN updated_by_user TEXT');
+    }
   }
 
   Future<void> _migrateV5ToV6(Database db) async {
@@ -241,6 +269,7 @@ class DatabaseHelper {
         presentation_unit TEXT NOT NULL,
         base_unit TEXT NOT NULL,
         photo_path TEXT,
+        extra_photo_paths TEXT,
         min_stock REAL NOT NULL DEFAULT 0,
         current_stock REAL NOT NULL DEFAULT 0,
         initial_stock_set INTEGER NOT NULL DEFAULT 0,
@@ -257,6 +286,7 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         product_id INTEGER NOT NULL,
         date TEXT NOT NULL,
+        movement_time TEXT,
         voucher_number TEXT NOT NULL,
         partner_name TEXT NOT NULL,
         movement_type TEXT NOT NULL,
@@ -273,6 +303,8 @@ class DatabaseHelper {
         debt_id INTEGER,
         created_by_user TEXT,
         created_at TEXT NOT NULL,
+        updated_at TEXT,
+        updated_by_user TEXT,
         document_photo_path TEXT,
         invoice_photo_path TEXT,
         document_type TEXT,
@@ -535,6 +567,7 @@ class DatabaseHelper {
       final movId = await txn.insert('movements', {
         'product_id': productId,
         'date': date,
+        'movement_time': _nowTimeHm(),
         'voucher_number': 'STOCK-INI',
         'partner_name': actor.fullName,
         'movement_type': 'stock_inicial',
@@ -579,6 +612,7 @@ class DatabaseHelper {
   Future<MovementResult> recordEntry({
     required int productId,
     required String date,
+    String? movementTime,
     required String voucherNumber,
     required String partnerName,
     required double packagesCount,
@@ -599,6 +633,10 @@ class DatabaseHelper {
 
     final db = await database;
     final now = DateTime.now().toIso8601String();
+    final resolvedTime =
+        (movementTime == null || movementTime.trim().isEmpty)
+            ? _nowTimeHm()
+            : movementTime.trim();
     final cleanActor =
         createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
     final cleanDocPhoto = documentPhotoPath?.trim().isEmpty == true
@@ -637,6 +675,7 @@ class DatabaseHelper {
       final movId = await txn.insert('movements', {
         'product_id': productId,
         'date': date,
+        'movement_time': resolvedTime,
         'voucher_number': voucherNumber.trim(),
         'partner_name': partnerName.trim(),
         'movement_type': 'ingreso',
@@ -701,6 +740,7 @@ class DatabaseHelper {
   Future<MovementResult> recordExit({
     required int productId,
     required String date,
+    String? movementTime,
     String voucherNumber = '',
     required String partnerName,
     required double inputQuantity,
@@ -721,6 +761,10 @@ class DatabaseHelper {
 
     final db = await database;
     final now = DateTime.now().toIso8601String();
+    final resolvedTime =
+        (movementTime == null || movementTime.trim().isEmpty)
+            ? _nowTimeHm()
+            : movementTime.trim();
     final cleanActor =
         createdByUser?.trim().isEmpty == true ? null : createdByUser?.trim();
     final cleanVoucher = voucherNumber.trim();
@@ -775,6 +819,7 @@ class DatabaseHelper {
       final movId = await txn.insert('movements', {
         'product_id': productId,
         'date': date,
+        'movement_time': resolvedTime,
         'voucher_number': cleanVoucher,
         'partner_name': partnerName.trim(),
         'movement_type': 'salida',
@@ -849,6 +894,354 @@ class DatabaseHelper {
       return MovementResult(
         movement: savedMov,
         createdDebt: createdDebt,
+      );
+    });
+  }
+
+  /// Edita un movimiento de INGRESO o SALIDA ya registrado para corregir errores
+  /// (producto, fecha, hora, cantidad/unidad, comprobante, solicitante, cultivo,
+  /// fundo, observaciones, fotos o firmas) y recalcula automáticamente el Kardex
+  /// y cualquier deuda vinculada.
+  Future<MovementResult> updateMovement({
+    required int movementId,
+    required int productId,
+    required String date,
+    String? movementTime,
+    required String voucherNumber,
+    required String partnerName,
+    required double quantity,
+    String? exitInputUnit,
+    required String cropName,
+    required String originDestination,
+    String? notes,
+    String? updatedByUser,
+    String? documentPhotoPath,
+    String? invoicePhotoPath,
+    bool? isSigned,
+    bool? companySigned,
+    bool? deliveredToBoss,
+    bool? markDispatched,
+  }) async {
+    if (quantity <= 0) {
+      throw ArgumentError('La cantidad debe ser mayor a cero.');
+    }
+
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final cleanEditor =
+        updatedByUser?.trim().isEmpty == true ? null : updatedByUser?.trim();
+    final cleanDocPhoto = documentPhotoPath?.trim().isEmpty == true
+        ? null
+        : documentPhotoPath?.trim();
+    final cleanInvoicePhoto = invoicePhotoPath?.trim().isEmpty == true
+        ? null
+        : invoicePhotoPath?.trim();
+
+    return db.transaction((txn) async {
+      final existingRows = await txn.query(
+        'movements',
+        where: 'id = ?',
+        whereArgs: [movementId],
+        limit: 1,
+      );
+      if (existingRows.isEmpty) {
+        throw StateError('Movimiento no encontrado.');
+      }
+      final existing = KardexMovement.fromMap(existingRows.first);
+      if (existing.isInitialStock) {
+        throw StateError(
+          'El registro de Stock Inicial es único y no puede editarse como movimiento normal.',
+        );
+      }
+
+      final oldProductId = existing.productId;
+      final prodRows = await txn.query(
+        'products',
+        where: 'id = ?',
+        whereArgs: [productId],
+        limit: 1,
+      );
+      if (prodRows.isEmpty) {
+        throw StateError('Producto no encontrado.');
+      }
+      final product = Product.fromMap(prodRows.first);
+
+      final resolvedTime =
+          (movementTime != null && movementTime.trim().isNotEmpty)
+              ? movementTime.trim()
+              : (existing.movementTime?.trim().isNotEmpty == true
+                  ? existing.movementTime!.trim()
+                  : _nowTimeHm());
+
+      // Preservar firma/hora original si el estado no cambió; actualizar si se firmó o quitó ahora
+      final nextIsSigned = isSigned ?? existing.isSigned;
+      final nextSignedAt = nextIsSigned
+          ? (existing.isSigned ? (existing.signedAt ?? now) : now)
+          : null;
+      final nextSignedBy = nextIsSigned
+          ? (existing.isSigned ? (existing.signedBy ?? cleanEditor) : cleanEditor)
+          : null;
+
+      final nextCompanySigned = companySigned ?? existing.companySigned;
+      final nextCompanySignedAt = nextCompanySigned
+          ? (existing.companySigned ? (existing.companySignedAt ?? now) : now)
+          : null;
+      final nextCompanySignedBy = nextCompanySigned
+          ? (existing.companySigned
+              ? (existing.companySignedBy ?? cleanEditor)
+              : cleanEditor)
+          : null;
+
+      final nextDeliveredToBoss = deliveredToBoss ?? existing.deliveredToBoss;
+      final nextDeliveredToBossAt = nextDeliveredToBoss
+          ? (existing.deliveredToBoss
+              ? (existing.deliveredToBossAt ?? now)
+              : now)
+          : null;
+      final nextDeliveredToBossBy = nextDeliveredToBoss
+          ? (existing.deliveredToBoss
+              ? (existing.deliveredToBossBy ?? cleanEditor)
+              : cleanEditor)
+          : null;
+
+      WarehouseDebt? updatedDebt;
+      int activeDebtCount = 0;
+      double activeDebtTotal = 0.0;
+
+      if (existing.isSupplierEntry) {
+        final entryBaseQty = UnitConverter.packagesToBase(
+          packageCount: quantity,
+          unitWeightInBase: product.unitWeightInBase,
+        );
+        String resolvedDocType = existing.documentType ?? 'guia_proveedor';
+        if (cleanDocPhoto != null && cleanInvoicePhoto != null) {
+          resolvedDocType = 'guia_y_factura';
+        } else if (cleanDocPhoto == null && cleanInvoicePhoto != null) {
+          resolvedDocType = 'factura_proveedor';
+        } else if (cleanDocPhoto != null && cleanInvoicePhoto == null) {
+          resolvedDocType = 'guia_proveedor';
+        }
+
+        await txn.update(
+          'movements',
+          {
+            'product_id': productId,
+            'date': date,
+            'movement_time': resolvedTime,
+            'voucher_number': voucherNumber.trim(),
+            'partner_name': partnerName.trim(),
+            'entry_packages': UnitConverter.roundQty(quantity),
+            'entry_base_qty': entryBaseQty,
+            'crop_name': cropName.trim(),
+            'origin_destination': originDestination.trim(),
+            'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
+            'document_photo_path': cleanDocPhoto,
+            'invoice_photo_path': cleanInvoicePhoto,
+            'document_type': resolvedDocType,
+            'is_signed': nextIsSigned ? 1 : 0,
+            'signed_at': nextSignedAt,
+            'signed_by': nextSignedBy,
+            'company_signed': nextCompanySigned ? 1 : 0,
+            'company_signed_at': nextCompanySignedAt,
+            'company_signed_by': nextCompanySignedBy,
+            'delivered_to_boss': nextDeliveredToBoss ? 1 : 0,
+            'delivered_to_boss_at': nextDeliveredToBossAt,
+            'delivered_to_boss_by': nextDeliveredToBossBy,
+            'updated_at': now,
+            'updated_by_user': cleanEditor,
+          },
+          where: 'id = ?',
+          whereArgs: [movementId],
+        );
+
+        await _recalculateProductKardex(txn, productId, now);
+        if (oldProductId != productId) {
+          await _recalculateProductKardex(txn, oldProductId, now);
+        }
+
+        final debtStats = await txn.rawQuery('''
+          SELECT COUNT(*) AS cnt, COALESCE(SUM(remaining_qty), 0) AS total
+          FROM debts
+          WHERE product_id = ? AND status != 'saldado'
+        ''', [productId]);
+        activeDebtCount = (debtStats.first['cnt'] as num?)?.toInt() ?? 0;
+        activeDebtTotal = (debtStats.first['total'] as num?)?.toDouble() ?? 0.0;
+      } else {
+        // Edición de SALIDA
+        final resolvedUnit =
+            (exitInputUnit != null && exitInputUnit.trim().isNotEmpty)
+                ? exitInputUnit.trim()
+                : (existing.exitInputUnit ?? product.baseUnit);
+        final requestedBase = UnitConverter.toBaseUnit(
+          inputQuantity: quantity,
+          inputUnit: resolvedUnit,
+          productBaseUnit: product.baseUnit,
+          unitWeightInBase: product.unitWeightInBase,
+        );
+
+        // Calcular stock disponible para este producto SIN contar esta salida
+        final otherMovs = await txn.rawQuery('''
+          SELECT COALESCE(SUM(entry_base_qty - exit_base_qty), 0) AS net_stock
+          FROM movements
+          WHERE product_id = ? AND id != ?
+        ''', [productId, movementId]);
+        final rawAvailable =
+            ((otherMovs.first['net_stock'] as num?) ?? 0).toDouble();
+        final available =
+            rawAvailable > 0 ? UnitConverter.roundQty(rawAvailable) : 0.0;
+
+        final isShortage = requestedBase > available + 1e-6;
+        final dispatchedBase = isShortage ? available : requestedBase;
+        final missingBase =
+            isShortage ? UnitConverter.roundQty(requestedBase - available) : 0.0;
+
+        final nextDispatchStatus = isShortage
+            ? 'con_deuda'
+            : ((markDispatched ?? existing.isDispatchedSuccessfully)
+                ? 'despachado'
+                : 'pendiente');
+
+        // Buscar si existía deuda originada por este movimiento
+        final linkedDebts = await txn.query(
+          'debts',
+          where: 'source_movement_id = ?',
+          whereArgs: [movementId],
+          limit: 1,
+        );
+        int? resolvedDebtId = existing.debtId;
+
+        if (isShortage && missingBase > 1e-6) {
+          if (linkedDebts.isNotEmpty) {
+            final dId = linkedDebts.first['id'] as int;
+            final prevOrig =
+                ((linkedDebts.first['original_qty'] as num?) ?? 0).toDouble();
+            final prevRem =
+                ((linkedDebts.first['remaining_qty'] as num?) ?? 0).toDouble();
+            final alreadyPaid =
+                UnitConverter.roundQty((prevOrig - prevRem).clamp(0.0, prevOrig));
+            final newRem =
+                UnitConverter.roundQty((missingBase - alreadyPaid).clamp(0.0, missingBase));
+            final newStatus = newRem <= 1e-6
+                ? 'saldado'
+                : (alreadyPaid > 1e-6 ? 'parcial' : 'pendiente');
+
+            await txn.update(
+              'debts',
+              {
+                'product_id': productId,
+                'date': date,
+                'voucher_number': voucherNumber.trim(),
+                'requester_name': partnerName.trim(),
+                'crop_name': cropName.trim(),
+                'destination_name': originDestination.trim(),
+                'original_qty': missingBase,
+                'remaining_qty': newRem,
+                'base_unit': product.baseUnit,
+                'status': newStatus,
+                'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
+                'updated_at': now,
+              },
+              where: 'id = ?',
+              whereArgs: [dId],
+            );
+            resolvedDebtId = dId;
+          } else {
+            final dId = await txn.insert('debts', {
+              'product_id': productId,
+              'source_movement_id': movementId,
+              'date': date,
+              'voucher_number': voucherNumber.trim(),
+              'requester_name': partnerName.trim(),
+              'crop_name': cropName.trim(),
+              'destination_name': originDestination.trim(),
+              'original_qty': missingBase,
+              'remaining_qty': missingBase,
+              'base_unit': product.baseUnit,
+              'status': 'pendiente',
+              'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
+              'created_at': now,
+              'updated_at': now,
+            });
+            resolvedDebtId = dId;
+          }
+
+          final dRows = await txn.rawQuery('''
+            SELECT d.*, p.name AS product_name, p.category AS product_category,
+                   p.current_stock AS product_current_stock
+            FROM debts d
+            JOIN products p ON p.id = d.product_id
+            WHERE d.id = ?
+          ''', [resolvedDebtId]);
+          if (dRows.isNotEmpty) {
+            updatedDebt = WarehouseDebt.fromMap(dRows.first);
+          }
+        } else {
+          // Ya no hay faltante: eliminar deuda asociada si aún no tenía abonos
+          if (linkedDebts.isNotEmpty) {
+            await txn.delete(
+              'debts',
+              where: 'source_movement_id = ? AND remaining_qty = original_qty',
+              whereArgs: [movementId],
+            );
+            final stillExists = await txn.query(
+              'debts',
+              where: 'source_movement_id = ?',
+              whereArgs: [movementId],
+              limit: 1,
+            );
+            if (stillExists.isEmpty) {
+              resolvedDebtId = null;
+            }
+          }
+        }
+
+        await txn.update(
+          'movements',
+          {
+            'product_id': productId,
+            'date': date,
+            'movement_time': resolvedTime,
+            'voucher_number': voucherNumber.trim(),
+            'partner_name': partnerName.trim(),
+            'exit_input_qty': UnitConverter.roundQty(quantity),
+            'exit_input_unit': resolvedUnit,
+            'exit_base_qty': dispatchedBase,
+            'requested_base_qty': isShortage ? requestedBase : null,
+            'crop_name': cropName.trim(),
+            'origin_destination': originDestination.trim(),
+            'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
+            'debt_id': resolvedDebtId,
+            'document_photo_path': cleanDocPhoto,
+            'invoice_photo_path': null,
+            'dispatch_status': nextDispatchStatus,
+            'dispatched_at': nextDispatchStatus == 'despachado'
+                ? (existing.dispatchedAt ?? now)
+                : null,
+            'dispatched_by': nextDispatchStatus == 'despachado'
+                ? (existing.dispatchedBy ?? cleanEditor)
+                : null,
+            'is_signed': nextIsSigned ? 1 : 0,
+            'signed_at': nextSignedAt,
+            'signed_by': nextSignedBy,
+            'updated_at': now,
+            'updated_by_user': cleanEditor,
+          },
+          where: 'id = ?',
+          whereArgs: [movementId],
+        );
+
+        await _recalculateProductKardex(txn, productId, now);
+        if (oldProductId != productId) {
+          await _recalculateProductKardex(txn, oldProductId, now);
+        }
+      }
+
+      final savedMov = await _getMovementByIdTxn(txn, movementId);
+      return MovementResult(
+        movement: savedMov,
+        createdDebt: updatedDebt,
+        activeProductDebtCount: activeDebtCount,
+        activeProductDebtTotal: UnitConverter.roundQty(activeDebtTotal),
       );
     });
   }
@@ -928,6 +1321,7 @@ class DatabaseHelper {
       final movId = await txn.insert('movements', {
         'product_id': debt.productId,
         'date': date,
+        'movement_time': _nowTimeHm(),
         'voucher_number': voucherNumber.trim(),
         'partner_name': debt.requesterName,
         'movement_type': 'salida',
@@ -1530,6 +1924,28 @@ class DatabaseHelper {
   // DASHBOARD SUMMARY
   // ===========================================================================
 
+  /// Lista todos los ingresos a los que aún les falta al menos 1 de los 3 pasos
+  /// (Firma proveedor, Firma empresa o Entrega firmada al Jefe).
+  Future<List<KardexMovement>> getIncompleteSignatureEntries() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT m.*,
+             p.name AS product_name,
+             p.category AS product_category,
+             p.presentation AS product_presentation,
+             p.base_unit AS product_base_unit,
+             COALESCE(d.remaining_qty, 0) AS linked_debt_remaining_qty,
+             d.status AS linked_debt_status
+      FROM movements m
+      JOIN products p ON p.id = m.product_id
+      LEFT JOIN debts d ON d.id = m.debt_id
+      WHERE m.movement_type = 'ingreso'
+        AND (m.is_signed = 0 OR m.company_signed = 0 OR m.delivered_to_boss = 0)
+      ORDER BY m.date DESC, m.id DESC
+    ''');
+    return rows.map(KardexMovement.fromMap).toList();
+  }
+
   Future<DashboardSummary> getDashboardSummary() async {
     final db = await database;
     final today = Formatters.dateIso(DateTime.now());
@@ -1558,6 +1974,13 @@ class DatabaseHelper {
       FROM debts
       WHERE status != 'saldado'
     ''');
+    final sigRows = await db.rawQuery('''
+      SELECT
+        SUM(CASE WHEN is_signed = 0 OR company_signed = 0 OR delivered_to_boss = 0 THEN 1 ELSE 0 END) AS incomplete_cnt,
+        COALESCE(SUM((1 - is_signed) + (1 - company_signed) + (1 - delivered_to_boss)), 0) AS missing_steps
+      FROM movements
+      WHERE movement_type = 'ingreso'
+    ''');
     final guides = await getGuidesSummary();
 
     return DashboardSummary(
@@ -1570,6 +1993,10 @@ class DatabaseHelper {
       receivedGuidesCount: guides.totalReceivedGuides,
       unsignedGuidesCount: guides.unsignedReceivedGuides,
       pendingDispatchCount: guides.pendingDispatchExits,
+      incompleteEntrySignaturesCount:
+          (sigRows.first['incomplete_cnt'] as num?)?.toInt() ?? 0,
+      totalMissingEntrySteps:
+          (sigRows.first['missing_steps'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -2003,6 +2430,18 @@ class DatabaseHelper {
             };
           }
         }
+        for (final extraPath in Product.decodeExtraPhotos(row['extra_photo_paths'])) {
+          if (extraPath.isNotEmpty && !embeddedPhotos.containsKey(extraPath)) {
+            final b64 = await ImageService.encodeImageToBase64(extraPath);
+            if (b64 != null) {
+              embeddedPhotos[extraPath] = {
+                'folder': 'product_photos',
+                'name': p.basename(extraPath),
+                'data': b64,
+              };
+            }
+          }
+        }
       }
       for (final row in movements) {
         for (final col in const ['document_photo_path', 'invoice_photo_path']) {
@@ -2089,6 +2528,7 @@ class DatabaseHelper {
         String table,
         dynamic list, {
         List<String> photoColumns = const [],
+        List<String> photoListColumns = const [],
       }) async {
         if (list is! List) return;
         final colInfo = await txn.rawQuery('PRAGMA table_info($table)');
@@ -2110,6 +2550,16 @@ class DatabaseHelper {
                 }
               }
             }
+            for (final listCol in photoListColumns) {
+              if (filtered[listCol] != null) {
+                final paths = Product.decodeExtraPhotos(filtered[listCol]);
+                if (paths.isNotEmpty) {
+                  final remapped =
+                      paths.map((p) => remappedPaths[p] ?? p).toList();
+                  filtered[listCol] = jsonEncode(remapped);
+                }
+              }
+            }
             await txn.insert(table, filtered);
           }
         }
@@ -2122,6 +2572,7 @@ class DatabaseHelper {
         'products',
         decoded['products'],
         photoColumns: const ['photo_path'],
+        photoListColumns: const ['extra_photo_paths'],
       );
       await insertRows(
         'movements',

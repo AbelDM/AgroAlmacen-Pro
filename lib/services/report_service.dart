@@ -78,7 +78,7 @@ class ReportService {
         .fold(0.0, (s, m) => s + m.exitBaseQty);
 
     final headers = [
-      'Fecha',
+      'Fecha / Hora',
       'Nro. Comp.',
       'Producto',
       'Prov. / Solicitante',
@@ -98,8 +98,11 @@ class ReportService {
       final exitStr = m.isExit
           ? '${Formatters.qtyWithUnit(m.exitBaseQty, m.productBaseUnit)}${m.hadShortage ? '\n(Falt: ${Formatters.qtyWithUnit(m.shortageQty, m.productBaseUnit)})' : ''}'
           : '-';
+      final timeStr = m.effectiveTimeDisplay;
       return [
-        Formatters.dateDisplay(m.date),
+        timeStr.isNotEmpty
+            ? '${Formatters.dateDisplay(m.date)}\n$timeStr'
+            : Formatters.dateDisplay(m.date),
         _pdfSafe(m.hasVoucherNumber ? m.voucherNumber : '-'),
         _pdfSafe(m.productName),
         _pdfSafe(m.partnerName),
@@ -485,6 +488,7 @@ class ReportService {
 
     final headers = [
       'Fecha',
+      'Hora',
       'Nro. Comprobante',
       'Producto',
       'Categoría',
@@ -519,6 +523,7 @@ class ReportService {
 
       sheet.appendRow([
         TextCellValue(Formatters.dateDisplay(m.date)),
+        TextCellValue(m.effectiveTimeDisplay),
         TextCellValue(m.hasVoucherNumber ? m.voucherNumber : '-'),
         TextCellValue(m.productName),
         TextCellValue(m.productCategory),
@@ -544,6 +549,7 @@ class ReportService {
     sheet.appendRow([]);
     sheet.appendRow([
       TextCellValue('TOTALES'),
+      TextCellValue(''),
       TextCellValue('${movements.length} mov.'),
       TextCellValue(''),
       TextCellValue(''),

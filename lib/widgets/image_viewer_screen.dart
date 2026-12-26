@@ -2,16 +2,18 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-/// Visor de imágenes en pantalla completa con zoom táctil (pinch-to-zoom y doble toque).
-/// Usado para ampliar fotos de productos y fotos de guías / facturas / solicitudes.
+/// Visor de imágenes en pantalla completa con zoom táctil (pinch-to-zoom y doble toque)
+/// y soporte para galería deslizable cuando un producto tiene múltiples fotos/presentaciones.
 class ImageViewerScreen extends StatefulWidget {
-  final String imagePath;
+  final List<String> imagePaths;
+  final int initialIndex;
   final String title;
   final String? subtitle;
 
   const ImageViewerScreen({
     super.key,
-    required this.imagePath,
+    required this.imagePaths,
+    this.initialIndex = 0,
     required this.title,
     this.subtitle,
   });
@@ -22,18 +24,40 @@ class ImageViewerScreen extends StatefulWidget {
     required String title,
     String? subtitle,
   }) async {
-    final file = File(imagePath);
-    if (!file.existsSync()) {
+    await showGallery(
+      context,
+      imagePaths: [imagePath],
+      initialIndex: 0,
+      title: title,
+      subtitle: subtitle,
+    );
+  }
+
+  static Future<void> showGallery(
+    BuildContext context, {
+    required List<String> imagePaths,
+    int initialIndex = 0,
+    required String title,
+    String? subtitle,
+  }) async {
+    final validPaths = imagePaths
+        .where((p) => p.trim().isNotEmpty && File(p).existsSync())
+        .toList();
+    if (validPaths.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('La imagen ya no está disponible en el dispositivo.')),
+        const SnackBar(
+          content: Text('La imagen ya no está disponible en el dispositivo.'),
+        ),
       );
       return;
     }
+    final safeIndex = initialIndex.clamp(0, validPaths.length - 1);
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ImageViewerScreen(
-          imagePath: imagePath,
+          imagePaths: validPaths,
+          initialIndex: safeIndex,
           title: title,
           subtitle: subtitle,
         ),
@@ -46,22 +70,39 @@ class ImageViewerScreen extends StatefulWidget {
 }
 
 class _ImageViewerScreenState extends State<ImageViewerScreen> {
-  final TransformationController _controller = TransformationController();
+  late final PageController _pageController;
+  final Map<int, TransformationController> _zoomControllers = {};
+  late int _currentIndex;
   bool _zoomedIn = false;
 
   @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+    _pageController = PageController(initialPage: _currentIndex);
+  }
+
+  @override
   void dispose() {
-    _controller.dispose();
+    _pageController.dispose();
+    for (final c in _zoomControllers.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
+  TransformationController _controllerFor(int index) {
+    return _zoomControllers.putIfAbsent(index, TransformationController.new);
+  }
+
   void _toggleZoom() {
+    final ctrl = _controllerFor(_currentIndex);
     setState(() {
       if (_zoomedIn) {
-        _controller.value = Matrix4.identity();
+        ctrl.value = Matrix4.identity();
         _zoomedIn = false;
       } else {
-        _controller.value = Matrix4.diagonal3Values(2.4, 2.4, 1.0);
+        ctrl.value = Matrix4.diagonal3Values(2.4, 2.4, 1.0);
         _zoomedIn = true;
       }
     });
@@ -69,6 +110,8 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final total = widget.imagePaths.length;
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -78,7 +121,9 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.title,
+              total > 1
+                  ? '${widget.title} (${_currentIndex + 1}/$total)'
+                  : widget.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
@@ -103,32 +148,46 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: GestureDetector(
-              onDoubleTap: _toggleZoom,
-              child: InteractiveViewer(
-                transformationController: _controller,
-                minScale: 0.8,
-                maxScale: 5.0,
-                boundaryMargin: const EdgeInsets.all(40),
-                child: Center(
-                  child: Image.file(
-                    File(widget.imagePath),
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.broken_image_outlined,
-                            color: Colors.white54, size: 56),
-                        SizedBox(height: 10),
-                        Text(
-                          'No se pudo cargar la imagen',
-                          style: TextStyle(color: Colors.white70),
+            child: PageView.builder(
+              controller: _pageController,
+              itemCount: total,
+              onPageChanged: (idx) {
+                setState(() {
+                  _currentIndex = idx;
+                  _zoomedIn = false;
+                });
+              },
+              itemBuilder: (_, idx) {
+                final path = widget.imagePaths[idx];
+                final ctrl = _controllerFor(idx);
+                return GestureDetector(
+                  onDoubleTap: _toggleZoom,
+                  child: InteractiveViewer(
+                    transformationController: ctrl,
+                    minScale: 0.8,
+                    maxScale: 5.0,
+                    boundaryMargin: const EdgeInsets.all(40),
+                    child: Center(
+                      child: Image.file(
+                        File(path),
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.broken_image_outlined,
+                                color: Colors.white54, size: 56),
+                            SizedBox(height: 10),
+                            Text(
+                              'No se pudo cargar la imagen',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
           Positioned(
@@ -136,18 +195,42 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
             right: 16,
             bottom: 20,
             child: IgnorePointer(
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (total > 1) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(total, (i) {
+                        final active = i == _currentIndex;
+                        return Container(
+                          width: active ? 18 : 7,
+                          height: 7,
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          decoration: BoxDecoration(
+                            color: active ? Colors.white : Colors.white38,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      total > 1
+                          ? 'Deslice para ver otras fotos • Pellizque o doble toque para zoom'
+                          : 'Pellizque o toque dos veces para hacer zoom',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
-                  child: const Text(
-                    'Pellizque o toque dos veces para hacer zoom',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                ),
+                ],
               ),
             ),
           ),

@@ -117,6 +117,8 @@ class DashboardSummary {
   final int receivedGuidesCount;
   final int unsignedGuidesCount;
   final int pendingDispatchCount;
+  final int incompleteEntrySignaturesCount;
+  final int totalMissingEntrySteps;
 
   const DashboardSummary({
     required this.totalProducts,
@@ -128,7 +130,15 @@ class DashboardSummary {
     this.receivedGuidesCount = 0,
     this.unsignedGuidesCount = 0,
     this.pendingDispatchCount = 0,
+    this.incompleteEntrySignaturesCount = 0,
+    this.totalMissingEntrySteps = 0,
   });
+
+  int get totalAlertsCount =>
+      incompleteEntrySignaturesCount +
+      activeDebtCount +
+      pendingDispatchCount +
+      lowStockCount;
 }
 
 class ReportFilters {

@@ -952,7 +952,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.5.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con sincronización automática configurable en Google Drive, doble firma en ingresos (Proveedor + Empresa) con registro de firmante y entrega al Jefe de Almacén, salidas por presentaciones enteras o peso/volumen, doble foto de Guía y Factura, calculadora de pesaje, deudas y reportes PDF / Excel.',
+                  'Versión 1.6.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con edición de ingresos/salidas y recálculo automático, múltiples fotos por producto (varias presentaciones), hora exacta en ingresos, salidas y firmas, centro de notificaciones de firmas pendientes, sincronización automática configurable en Google Drive, doble foto de Guía y Factura, calculadora de pesaje, deudas y reportes PDF / Excel.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),

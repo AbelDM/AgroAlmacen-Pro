@@ -10,10 +10,12 @@ import '../services/auth_service.dart';
 import '../services/image_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/image_viewer_screen.dart';
+import 'movement_form_screen.dart';
 
 /// Centro de Control de Guías, Firmas, Fotos de Documentos y Estado de Despachos.
-/// Soporta doble foto en Ingresos (Guía de Remisión y/o Factura del Proveedor)
-/// y foto de solicitud en Salidas (sin requerir Nro. Comprobante en salidas a fundos).
+/// Soporta doble foto en Ingresos (Guía de Remisión y/o Factura del Proveedor),
+/// doble firma + entrega al Jefe con hora exacta y notificaciones de pasos faltantes,
+/// edición de movimientos y foto de solicitud en Salidas.
 class GuidesControlScreen extends StatefulWidget {
   final VoidCallback? onDataChanged;
   final VoidCallback? onOpenDebts;
@@ -128,6 +130,59 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     }
   }
 
+  Future<void> _editMovement(KardexMovement m) async {
+    if (m.id == null || m.isInitialStock) return;
+    final res = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MovementFormScreen(
+          initialType: m.movementType,
+          existingMovement: m,
+        ),
+      ),
+    );
+    if (res != null) {
+      await _load();
+      widget.onDataChanged?.call();
+    }
+  }
+
+  Future<void> _showEntryStepFeedback(
+    int movementId, {
+    required String actionText,
+  }) async {
+    final refreshed = await DatabaseHelper.instance.getMovements(
+      movementType: 'ingreso',
+      includeInitialStockInEntries: false,
+    );
+    final updated = refreshed.where((x) => x.id == movementId).firstOrNull;
+    if (!mounted || updated == null) return;
+
+    final nowHm =
+        '${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}';
+
+    if (updated.missingEntryStepsCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warning,
+          duration: const Duration(seconds: 5),
+          content: Text(
+            '$actionText ($nowHm) • ${updated.completedEntryStepsCount}/3 • ${updated.pendingEntryNotificationText}',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.primary,
+          content: Text(
+            '$actionText ($nowHm) • ¡Ingreso completo (3/3)!',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _toggleSignature(KardexMovement m) async {
     if (m.id == null) return;
     final nextSigned = !m.isSigned;
@@ -138,20 +193,24 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     );
     await _load();
     widget.onDataChanged?.call();
-    if (mounted) {
+    if (!mounted) return;
+    if (m.isSupplierEntry) {
+      await _showEntryStepFeedback(
+        m.id!,
+        actionText: nextSigned
+            ? 'Firma 1 (Proveedor) registrada'
+            : 'Firma 1 (Proveedor) quitada',
+      );
+    } else {
       final ref = m.hasVoucherNumber ? 'Guía ${m.voucherNumber}' : m.productName;
       final who = _actorLabel != null ? ' por $_actorLabel' : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: nextSigned ? AppColors.primary : AppColors.warning,
           content: Text(
-            m.isSupplierEntry
-                ? (nextSigned
-                    ? 'Firma 1 (Proveedor) registrada en $ref$who.'
-                    : 'Firma 1 (Proveedor) quitada de $ref.')
-                : (nextSigned
-                    ? '$ref marcada como FIRMADA$who.'
-                    : '$ref marcada como SIN FIRMAR.'),
+            nextSigned
+                ? '$ref marcada como FIRMADA$who.'
+                : '$ref marcada como SIN FIRMAR.',
           ),
         ),
       );
@@ -168,20 +227,12 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     );
     await _load();
     widget.onDataChanged?.call();
-    if (mounted) {
-      final ref = m.hasVoucherNumber ? 'Guía ${m.voucherNumber}' : m.productName;
-      final who = _actorLabel != null ? ' por $_actorLabel' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: nextSigned ? AppColors.primary : AppColors.warning,
-          content: Text(
-            nextSigned
-                ? 'Firma 2 (Empresa) registrada en $ref$who.'
-                : 'Firma 2 (Empresa) quitada de $ref.',
-          ),
-        ),
-      );
-    }
+    await _showEntryStepFeedback(
+      m.id!,
+      actionText: nextSigned
+          ? 'Firma 2 (Empresa) registrada'
+          : 'Firma 2 (Empresa) quitada',
+    );
   }
 
   Future<void> _toggleBossDelivery(KardexMovement m) async {
@@ -194,22 +245,14 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     );
     await _load();
     widget.onDataChanged?.call();
-    if (mounted) {
-      final ref = m.hasVoucherNumber ? 'Guía ${m.voucherNumber}' : m.productName;
-      final who = _actorLabel != null ? ' ($_actorLabel)' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: nextDelivered ? AppColors.info : AppColors.warning,
-          content: Text(
-            nextDelivered
-                ? (_isBossRole
-                    ? '$ref confirmada como RECIBIDA por Jefatura$who.'
-                    : '$ref marcada como ENTREGADA FIRMADA al Jefe$who.')
-                : 'Entrega al Jefe desmarcada en $ref.',
-          ),
-        ),
-      );
-    }
+    await _showEntryStepFeedback(
+      m.id!,
+      actionText: nextDelivered
+          ? (_isBossRole
+              ? 'Recibido confirmado por Jefe'
+              : 'Entregado firmado al Jefe')
+          : 'Entrega al Jefe desmarcada',
+    );
   }
 
   Future<void> _toggleDispatchStatus(KardexMovement m) async {
@@ -703,7 +746,9 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                             ),
                           ),
                           Text(
-                            Formatters.dateDisplay(m.date),
+                            m.effectiveTimeDisplay.isNotEmpty
+                                ? '${Formatters.dateDisplay(m.date)} • ${m.effectiveTimeDisplay}'
+                                : Formatters.dateDisplay(m.date),
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textSecondary,
@@ -733,6 +778,37 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
             ),
             const SizedBox(height: 10),
             if (isEntry) ...[
+              if (m.missingEntryStepsCount > 0) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.notifications_active_rounded,
+                          size: 16, color: AppColors.warning),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${m.completedEntryStepsCount}/3 completado • ${m.pendingEntryNotificationText}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               _buildEntryWorkflowBox(m),
               if (hasGuidePhoto || hasInvoicePhoto) ...[
                 const SizedBox(height: 8),
@@ -758,14 +834,14 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                 ),
               ],
             ] else ...[
-              // Insignias de estado para Salidas (Firma + Despacho/Deuda + Foto)
+              // Insignias de estado para Salidas (Firma + hora + Despacho/Deuda + Foto)
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
                   _statusBadge(
                     label: m.isSigned
-                        ? 'Firmada ✓${m.signedBy != null ? ' (${m.signedBy})' : ''}'
+                        ? 'Firmada ✓${m.signedBy != null ? ' (${m.signedBy})' : ''}${m.signedAt != null ? ' • ${Formatters.dateTimeDisplay(m.signedAt!)}' : ''}'
                         : 'Sin firmar',
                     color: m.isSigned ? AppColors.primary : AppColors.warning,
                     bgColor: m.isSigned
@@ -910,6 +986,17 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                     ),
                   ),
                 ],
+                if ((AuthService.instance.currentUser?.role.canEditMovements ??
+                        false) &&
+                    !m.isInitialStock)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => _editMovement(m),
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Editar'),
+                  ),
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,

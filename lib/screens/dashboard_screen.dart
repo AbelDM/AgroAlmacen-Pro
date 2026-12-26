@@ -40,6 +40,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final _searchCtrl = TextEditingController();
   DashboardSummary? _summary;
   List<KardexMovement> _recentMovements = [];
+  List<KardexMovement> _incompleteEntries = [];
   List<WarehouseDebt> _activeDebts = [];
   List<Product> _searchResults = [];
   int _pendingInitialStockCount = 0;
@@ -86,6 +87,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() => _loading = true);
     final summary = await DatabaseHelper.instance.getDashboardSummary();
     final recent = await DatabaseHelper.instance.getMovements(limit: 6);
+    final incompleteEntries =
+        await DatabaseHelper.instance.getIncompleteSignatureEntries();
     final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
     final allProducts = await DatabaseHelper.instance.getProducts();
     final driveStatus = await DriveSyncService.getStatus();
@@ -94,6 +97,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _summary = summary;
         _recentMovements = recent;
+        _incompleteEntries = incompleteEntries;
         _activeDebts = debts;
         _pendingInitialStockCount = pendingInitial;
         _driveStatus = driveStatus;
@@ -378,15 +382,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 46),
                     backgroundColor: Colors.white,
-                    foregroundColor: summary.unsignedGuidesCount > 0
+                    foregroundColor: summary.incompleteEntrySignaturesCount > 0
                         ? AppColors.warning
                         : AppColors.primary,
                   ),
                   onPressed: _openGuidesControl,
                   icon: Badge(
-                    isLabelVisible: summary.unsignedGuidesCount > 0,
+                    isLabelVisible: summary.incompleteEntrySignaturesCount > 0,
                     backgroundColor: AppColors.warning,
-                    label: Text('${summary.unsignedGuidesCount}'),
+                    label: Text('${summary.incompleteEntrySignaturesCount}'),
                     child: const Icon(Icons.fact_check_outlined, size: 20),
                   ),
                   label: const Text(
@@ -512,14 +516,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               _summaryCard(
                 title: 'Guías Recibidas',
                 value: '${summary.receivedGuidesCount}',
-                subtitle: summary.unsignedGuidesCount > 0
-                    ? '${summary.unsignedGuidesCount} sin firmar'
-                    : 'Todas firmadas',
+                subtitle: summary.incompleteEntrySignaturesCount > 0
+                    ? '${summary.incompleteEntrySignaturesCount} con firmas pend. (${summary.totalMissingEntrySteps})'
+                    : 'Todas completas 3/3',
                 icon: Icons.receipt_long_rounded,
-                color: summary.unsignedGuidesCount > 0
+                color: summary.incompleteEntrySignaturesCount > 0
                     ? AppColors.warning
                     : AppColors.info,
-                bgColor: summary.unsignedGuidesCount > 0
+                bgColor: summary.incompleteEntrySignaturesCount > 0
                     ? AppColors.warningContainer
                     : AppColors.infoContainer,
                 onTap: _openGuidesControl,
@@ -548,6 +552,74 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
+
+          // Notificaciones de Firmas / Entregas Pendientes en Ingresos
+          if (_incompleteEntries.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Notificaciones de Firmas (${_incompleteEntries.length})',
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.warning,
+                  ),
+                ),
+                TextButton(
+                  onPressed: _openGuidesControl,
+                  child: const Text('Completar'),
+                ),
+              ],
+            ),
+            ..._incompleteEntries.take(3).map((m) {
+              final ref = m.hasVoucherNumber
+                  ? 'Guía ${m.voucherNumber}'
+                  : 'Ingreso #${m.id}';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: AppColors.warning.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: AppColors.warningContainer,
+                      child: Text(
+                        '${m.completedEntryStepsCount}/3',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      '$ref • ${m.productName}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Text(
+                      m.pendingEntryNotificationText,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF92400E),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: _openGuidesControl,
+                  ),
+                ),
+              );
+            }),
+          ],
 
           // Alerta destacada de Deudas Pendientes
           if (_activeDebts.isNotEmpty) ...[
@@ -638,6 +710,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           else
             ..._recentMovements.map((m) {
               final accent = m.isEntry ? AppColors.primary : AppColors.danger;
+              final dtText = m.effectiveTimeDisplay.isNotEmpty
+                  ? '${Formatters.dateDisplay(m.date)} ${m.effectiveTimeDisplay}'
+                  : Formatters.dateDisplay(m.date);
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Card(
@@ -658,7 +733,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
                     ),
                     subtitle: Text(
-                      '${Formatters.dateDisplay(m.date)} • ${m.partnerName} • ${m.originDestination}',
+                      '$dtText • ${m.partnerName} • ${m.originDestination}',
                       style: const TextStyle(fontSize: 12),
                     ),
                     trailing: Column(

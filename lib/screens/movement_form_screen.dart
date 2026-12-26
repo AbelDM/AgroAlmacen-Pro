@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../database/database_helper.dart';
 import '../models/debt.dart';
 import '../models/master_models.dart';
+import '../models/movement.dart';
 import '../models/product.dart';
 import '../services/auth_service.dart';
 import '../services/image_service.dart';
@@ -15,16 +16,18 @@ import '../widgets/image_viewer_screen.dart';
 import '../widgets/product_avatar.dart';
 import 'weight_calculator_screen.dart';
 
-/// Formulario rápido de registro de Salida o Ingreso de almacén.
+/// Formulario rápido de registro y edición de Salida o Ingreso de almacén.
 /// - Salidas (operación principal): acepta presentaciones enteras (sacos, bolsas, bidones, cajas)
 ///   o peso/volumen (kg, g, L, mL) con Calculadora de Pesaje. Sin Nro. Comprobante (envío interno a fundos).
 ///   Permite foto del documento de solicitud, marcar despacho exitoso y alerta/registra Deuda si falta stock.
 /// - Ingresos: se digitan en presentaciones y permiten subir foto de Guía, foto de Factura, o ambas.
+/// - Guarda y permite ajustar la hora exacta de ingreso o salida, y editar movimientos ya registrados.
 class MovementFormScreen extends StatefulWidget {
   final String initialType; // 'salida' | 'ingreso'
   final Product? initialProduct;
   final double? initialExitQuantity;
   final String? initialExitUnit;
+  final KardexMovement? existingMovement;
 
   const MovementFormScreen({
     super.key,
@@ -32,6 +35,7 @@ class MovementFormScreen extends StatefulWidget {
     this.initialProduct,
     this.initialExitQuantity,
     this.initialExitUnit,
+    this.existingMovement,
   });
 
   @override
@@ -47,6 +51,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
 
   late String _movementType;
   DateTime _selectedDate = DateTime.now();
+  TimeOfDay _selectedTime = TimeOfDay.now();
   Product? _selectedProduct;
   String _exitUnit = 'kg';
   String _selectedCrop = 'Cebolla';
@@ -71,20 +76,74 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
   bool _loading = true;
   bool _saving = false;
 
+  bool get _isEditing => widget.existingMovement != null;
   bool get _isEntry => _movementType == 'ingreso';
+
+  String get _formattedTime =>
+      '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}';
+
+  static TimeOfDay _parseTimeOfDay(String? rawTime, String? fallbackIso) {
+    if (rawTime != null && rawTime.contains(':')) {
+      final parts = rawTime.trim().split(':');
+      if (parts.length >= 2) {
+        final h = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
+          return TimeOfDay(hour: h, minute: m);
+        }
+      }
+    }
+    if (fallbackIso != null && fallbackIso.isNotEmpty) {
+      try {
+        final dt = DateTime.parse(fallbackIso).toLocal();
+        return TimeOfDay(hour: dt.hour, minute: dt.minute);
+      } catch (_) {}
+    }
+    return TimeOfDay.now();
+  }
 
   @override
   void initState() {
     super.initState();
-    _movementType = widget.initialType;
-    _selectedProduct = widget.initialProduct;
-    if (_selectedProduct != null) {
-      _exitUnit = widget.initialExitUnit ?? _selectedProduct!.presentation;
-    } else if (widget.initialExitUnit != null) {
-      _exitUnit = widget.initialExitUnit!;
-    }
-    if (widget.initialExitQuantity != null && widget.initialExitQuantity! > 0) {
-      _qtyCtrl.text = Formatters.number(widget.initialExitQuantity!);
+    final existing = widget.existingMovement;
+    if (existing != null) {
+      _movementType = existing.isSupplierEntry ? 'ingreso' : 'salida';
+      _selectedDate = DateTime.tryParse(existing.date) ?? DateTime.now();
+      _selectedTime =
+          _parseTimeOfDay(existing.movementTime, existing.createdAt);
+      _voucherCtrl.text = existing.hasVoucherNumber ? existing.voucherNumber : '';
+      _partnerCtrl.text = existing.partnerName;
+      _selectedCrop = existing.cropName;
+      _selectedLocation = existing.originDestination;
+      _notesCtrl.text = existing.notes ?? '';
+      _documentPhotoPath = existing.documentPhotoPath;
+      _invoicePhotoPath = existing.invoicePhotoPath;
+      _isSigned = existing.isSigned;
+      _companySigned = existing.companySigned;
+      _deliveredToBoss = existing.deliveredToBoss;
+      _markDispatched = existing.effectiveDispatchStatus != 'pendiente';
+      if (existing.isSupplierEntry) {
+        final pkgs = existing.entryPackages ?? 0;
+        if (pkgs > 0) _qtyCtrl.text = Formatters.number(pkgs);
+      } else {
+        final q = existing.exitInputQty ??
+            existing.requestedBaseQty ??
+            existing.exitBaseQty;
+        if (q > 0) _qtyCtrl.text = Formatters.number(q);
+        _exitUnit = existing.exitInputUnit ?? existing.productBaseUnit;
+      }
+    } else {
+      _movementType = widget.initialType;
+      _selectedProduct = widget.initialProduct;
+      if (_selectedProduct != null) {
+        _exitUnit = widget.initialExitUnit ?? _selectedProduct!.presentation;
+      } else if (widget.initialExitUnit != null) {
+        _exitUnit = widget.initialExitUnit!;
+      }
+      if (widget.initialExitQuantity != null &&
+          widget.initialExitQuantity! > 0) {
+        _qtyCtrl.text = Formatters.number(widget.initialExitQuantity!);
+      }
     }
     _qtyCtrl.addListener(_onQuantityChanged);
     _loadReferenceData();
@@ -119,10 +178,10 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     final locations = await DatabaseHelper.instance.getLocations();
 
     Product? matchedProduct = _selectedProduct;
-    if (matchedProduct != null) {
-      matchedProduct = products
-          .where((p) => p.id == matchedProduct!.id)
-          .firstOrNull;
+    final targetProdId = widget.existingMovement?.productId ?? matchedProduct?.id;
+    if (targetProdId != null) {
+      matchedProduct =
+          products.where((p) => p.id == targetProdId).firstOrNull;
     }
 
     List<WarehouseDebt> openDebts = [];
@@ -335,6 +394,35 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     }
   }
 
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _selectedTime,
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
+    if (picked != null) {
+      setState(() => _selectedTime = picked);
+    }
+  }
+
+  /// Stock disponible real antes de aplicar esta salida (si estamos editando una
+  /// salida del mismo producto, sumamos de vuelta su cantidad anterior).
+  double _effectiveAvailableStock(Product prod) {
+    final existing = widget.existingMovement;
+    double base = prod.currentStock;
+    if (existing != null && existing.productId == prod.id) {
+      if (existing.isExit) {
+        base += existing.exitBaseQty;
+      } else if (existing.isSupplierEntry) {
+        base -= existing.entryBaseQty;
+      }
+    }
+    return base > 0 ? UnitConverter.roundQty(base) : 0.0;
+  }
+
   double? get _parsedQty {
     final raw = _qtyCtrl.text.trim().replaceAll(',', '.');
     if (raw.isEmpty) return null;
@@ -372,6 +460,31 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         (sum, d) => sum + d.remainingQty,
       );
 
+  void _showEntryProgressNotification(KardexMovement saved, {required bool edited}) {
+    if (!mounted || !saved.isSupplierEntry) return;
+    final prefix = edited ? 'Ingreso actualizado' : 'Ingreso guardado';
+    if (saved.missingEntryStepsCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warning,
+          duration: const Duration(seconds: 5),
+          content: Text(
+            '$prefix (${saved.completedEntryStepsCount}/3) • ${saved.pendingEntryNotificationText}',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.primary,
+          content: Text(
+            '$prefix • ¡Completo (3/3): firmado para proveedor, empresa y entregado al Jefe!',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _submit() async {
     if (_selectedProduct == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -385,14 +498,16 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     final qty = _parsedQty!;
     final baseQty = _computedBaseQty!;
     final dateIso = Formatters.dateIso(_selectedDate);
+    final timeHm = _formattedTime;
     final voucher = _isEntry
         ? (_voucherCtrl.text.trim().isEmpty ? 'S/N' : _voucherCtrl.text.trim())
         : '';
     final partner = _partnerCtrl.text.trim();
+    final availableForExit = _effectiveAvailableStock(prod);
 
     // Si es salida y hay stock insuficiente, mostrar diálogo claro de confirmación con cálculo de deuda
-    if (!_isEntry && baseQty > prod.currentStock + 1e-6) {
-      final available = prod.currentStock > 0 ? prod.currentStock : 0.0;
+    if (!_isEntry && baseQty > availableForExit + 1e-6) {
+      final available = availableForExit;
       final shortage = UnitConverter.roundQty(baseQty - available);
 
       final proceed = await showDialog<bool>(
@@ -462,10 +577,49 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           ? '${currentUser.fullName} (${currentUser.role.label})'
           : null;
 
+      if (_isEditing) {
+        final result = await DatabaseHelper.instance.updateMovement(
+          movementId: widget.existingMovement!.id!,
+          productId: prod.id!,
+          date: dateIso,
+          movementTime: timeHm,
+          voucherNumber: voucher,
+          partnerName: partner,
+          quantity: qty,
+          exitInputUnit: _isEntry ? null : _exitUnit,
+          cropName: _selectedCrop,
+          originDestination: _selectedLocation,
+          notes: _notesCtrl.text,
+          updatedByUser: actorLabel,
+          documentPhotoPath: _documentPhotoPath,
+          invoicePhotoPath: _isEntry ? _invoicePhotoPath : null,
+          isSigned: _isSigned,
+          companySigned: _isEntry ? _companySigned : null,
+          deliveredToBoss: _isEntry ? _deliveredToBoss : null,
+          markDispatched: _isEntry ? null : _markDispatched,
+        );
+        if (!mounted) return;
+        if (_isEntry) {
+          _showEntryProgressNotification(result.movement, edited: true);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.primary,
+              content: Text(
+                'Salida actualizada (${Formatters.dateDisplay(dateIso)} • $timeHm). Saldo recalculado.',
+              ),
+            ),
+          );
+        }
+        Navigator.pop(context, true);
+        return;
+      }
+
       if (_isEntry) {
         final result = await DatabaseHelper.instance.recordEntry(
           productId: prod.id!,
           date: dateIso,
+          movementTime: timeHm,
           voucherNumber: voucher,
           partnerName: partner,
           packagesCount: qty,
@@ -481,6 +635,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         );
 
         if (!mounted) return;
+        _showEntryProgressNotification(result.movement, edited: false);
 
         // Si este producto tiene deudas pendientes, notificar y ofrecer ir a regularizar
         if (result.hasOpenDebts) {
@@ -520,6 +675,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         await DatabaseHelper.instance.recordExit(
           productId: prod.id!,
           date: dateIso,
+          movementTime: timeHm,
           voucherNumber: voucher,
           partnerName: partner,
           inputQuantity: qty,
@@ -536,6 +692,14 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         );
 
         if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.primary,
+              content: Text(
+                'Salida registrada (${Formatters.dateDisplay(dateIso)} • $timeHm).',
+              ),
+            ),
+          );
           Navigator.pop(context, true);
         }
       }
@@ -728,13 +892,13 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
   Widget build(BuildContext context) {
     final prod = _selectedProduct;
     final baseQty = _computedBaseQty;
+    final effectiveStock = prod != null ? _effectiveAvailableStock(prod) : 0.0;
     final bool isShortage = !_isEntry &&
         prod != null &&
         baseQty != null &&
-        baseQty > prod.currentStock + 1e-6;
-    final double shortageQty = isShortage
-        ? UnitConverter.roundQty(baseQty - (prod.currentStock > 0 ? prod.currentStock : 0))
-        : 0.0;
+        baseQty > effectiveStock + 1e-6;
+    final double shortageQty =
+        isShortage ? UnitConverter.roundQty(baseQty - effectiveStock) : 0.0;
     final exitUnits = _exitUnitsFor(prod);
     final activeExitUnit =
         exitUnits.contains(_exitUnit) ? _exitUnit : exitUnits.first;
@@ -743,7 +907,11 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEntry ? 'Registrar Ingreso' : 'Registrar Salida'),
+        title: Text(
+          _isEditing
+              ? (_isEntry ? 'Editar Ingreso' : 'Editar Salida')
+              : (_isEntry ? 'Registrar Ingreso' : 'Registrar Salida'),
+        ),
         backgroundColor: _isEntry ? AppColors.primary : const Color(0xFFB71C1C),
         actions: [
           if (!_isEntry)
@@ -761,31 +929,60 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  // Selector de Tipo de Movimiento: SALIDA primero (más usada) y luego INGRESO
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(
-                        value: 'salida',
-                        label: Text('SALIDA (-)'),
-                        icon: Icon(Icons.arrow_upward_rounded),
+                  if (_isEditing)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.infoContainer,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: AppColors.info.withValues(alpha: 0.4),
+                        ),
                       ),
-                      ButtonSegment(
-                        value: 'ingreso',
-                        label: Text('INGRESO (+)'),
-                        icon: Icon(Icons.arrow_downward_rounded),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.edit_note_rounded,
+                              color: AppColors.info, size: 22),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Editando ${_isEntry ? 'Ingreso' : 'Salida'} • Al guardar, el stock y el saldo del Kardex se recalcularán automáticamente.',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.info,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                    selected: {_movementType},
-                    onSelectionChanged: (sel) {
-                      setState(() {
-                        _movementType = sel.first;
-                        _qtyCtrl.clear();
-                        if (_movementType == 'salida') {
-                          _invoicePhotoPath = null;
-                        }
-                      });
-                    },
-                  ),
+                    )
+                  else
+                    // Selector de Tipo de Movimiento: SALIDA primero (más usada) y luego INGRESO
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(
+                          value: 'salida',
+                          label: Text('SALIDA (-)'),
+                          icon: Icon(Icons.arrow_upward_rounded),
+                        ),
+                        ButtonSegment(
+                          value: 'ingreso',
+                          label: Text('INGRESO (+)'),
+                          icon: Icon(Icons.arrow_downward_rounded),
+                        ),
+                      ],
+                      selected: {_movementType},
+                      onSelectionChanged: (sel) {
+                        setState(() {
+                          _movementType = sel.first;
+                          _qtyCtrl.clear();
+                          if (_movementType == 'salida') {
+                            _invoicePhotoPath = null;
+                          }
+                        });
+                      },
+                    ),
                   const SizedBox(height: 16),
 
                   // Selector de Producto
@@ -882,60 +1079,74 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
 
                   const SizedBox(height: 16),
 
-                  // Fecha (y Nro. Comprobante SOLO en Ingresos; en Salidas a fundos internos no se pide)
-                  if (_isEntry)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: _pickDate,
-                            borderRadius: BorderRadius.circular(12),
-                            child: InputDecorator(
-                              decoration: const InputDecoration(
-                                labelText: 'Fecha *',
-                                prefixIcon: Icon(Icons.calendar_today_rounded, size: 20),
-                              ),
-                              child: Text(
-                                Formatters.dateDisplay(Formatters.dateIso(_selectedDate)),
-                                style: const TextStyle(fontWeight: FontWeight.w600),
+                  // Fecha y Hora exacta de ingreso o salida
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: InkWell(
+                          onTap: _pickDate,
+                          borderRadius: BorderRadius.circular(12),
+                          child: InputDecorator(
+                            decoration: InputDecoration(
+                              labelText: _isEntry
+                                  ? 'Fecha de ingreso *'
+                                  : 'Fecha de salida *',
+                              prefixIcon: const Icon(
+                                Icons.calendar_today_rounded,
+                                size: 20,
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _voucherCtrl,
-                            textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(
-                              labelText: 'Nro. Guía / Factura *',
-                              hintText: 'Ej: GR-00124 / F001',
+                            child: Text(
+                              Formatters.dateDisplay(
+                                Formatters.dateIso(_selectedDate),
+                              ),
+                              style: const TextStyle(fontWeight: FontWeight.w600),
                             ),
-                            validator: (v) {
-                              if (v == null || v.trim().isEmpty) {
-                                return 'Requerido';
-                              }
-                              return null;
-                            },
                           ),
-                        ),
-                      ],
-                    )
-                  else
-                    InkWell(
-                      onTap: _pickDate,
-                      borderRadius: BorderRadius.circular(12),
-                      child: InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'Fecha de despacho *',
-                          prefixIcon: Icon(Icons.calendar_today_rounded, size: 20),
-                        ),
-                        child: Text(
-                          Formatters.dateDisplay(Formatters.dateIso(_selectedDate)),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: InkWell(
+                          onTap: _pickTime,
+                          borderRadius: BorderRadius.circular(12),
+                          child: InputDecorator(
+                            decoration: const InputDecoration(
+                              labelText: 'Hora *',
+                              prefixIcon: Icon(
+                                Icons.schedule_rounded,
+                                size: 20,
+                              ),
+                            ),
+                            child: Text(
+                              _formattedTime,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_isEntry) ...[
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _voucherCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(
+                        labelText: 'Nro. Guía / Factura *',
+                        hintText: 'Ej: GR-00124 / F001',
+                        prefixIcon: Icon(Icons.receipt_long_outlined, size: 20),
+                      ),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) {
+                          return 'Requerido';
+                        }
+                        return null;
+                      },
                     ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Proveedor / Solicitante con autocompletado y chips rápidos
@@ -1148,7 +1359,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Saldo resultante: ${Formatters.qtyWithUnit(prod.currentStock + baseQty, prod.baseUnit)} (${Formatters.packagesBreakdown(totalBaseQty: prod.currentStock + baseQty, unitWeightInBase: prod.unitWeightInBase, presentation: prod.presentation, baseUnit: prod.baseUnit)})',
+                              'Saldo resultante: ${Formatters.qtyWithUnit(effectiveStock + baseQty, prod.baseUnit)} (${Formatters.packagesBreakdown(totalBaseQty: effectiveStock + baseQty, unitWeightInBase: prod.unitWeightInBase, presentation: prod.presentation, baseUnit: prod.baseUnit)})',
                               style: const TextStyle(fontSize: 13),
                             ),
                           ] else if (!isShortage) ...[
@@ -1164,7 +1375,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Saldo restante: ${Formatters.qtyWithUnit(prod.currentStock - baseQty, prod.baseUnit)} (${Formatters.packagesBreakdown(totalBaseQty: prod.currentStock - baseQty, unitWeightInBase: prod.unitWeightInBase, presentation: prod.presentation, baseUnit: prod.baseUnit)})',
+                              'Saldo restante: ${Formatters.qtyWithUnit(effectiveStock - baseQty, prod.baseUnit)} (${Formatters.packagesBreakdown(totalBaseQty: effectiveStock - baseQty, unitWeightInBase: prod.unitWeightInBase, presentation: prod.presentation, baseUnit: prod.baseUnit)})',
                               style: const TextStyle(fontSize: 13),
                             ),
                           ] else ...[
@@ -1184,7 +1395,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Solicitado: ${Formatters.qtyWithUnit(baseQty, prod.baseUnit)}  •  Disponible: ${Formatters.qtyWithUnit(prod.currentStock, prod.baseUnit)}  •  Faltante: ${Formatters.qtyWithUnit(shortageQty, prod.baseUnit)}',
+                              'Solicitado: ${Formatters.qtyWithUnit(baseQty, prod.baseUnit)}  •  Disponible: ${Formatters.qtyWithUnit(effectiveStock, prod.baseUnit)}  •  Faltante: ${Formatters.qtyWithUnit(shortageQty, prod.baseUnit)}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
@@ -1499,15 +1710,19 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                                 color: Colors.white,
                               ),
                             )
-                          : Icon(_isEntry
-                              ? Icons.check_circle_outline_rounded
-                              : Icons.outbox_rounded),
+                          : Icon(_isEditing
+                              ? Icons.save_rounded
+                              : (_isEntry
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.outbox_rounded)),
                       label: Text(
-                        _isEntry
-                            ? 'Guardar Ingreso'
-                            : (isShortage
-                                ? 'Despachar Disponible y Registrar Deuda'
-                                : 'Guardar Salida'),
+                        _isEditing
+                            ? 'Guardar Cambios'
+                            : (_isEntry
+                                ? 'Guardar Ingreso'
+                                : (isShortage
+                                    ? 'Despachar Disponible y Registrar Deuda'
+                                    : 'Guardar Salida')),
                       ),
                     ),
                   ),

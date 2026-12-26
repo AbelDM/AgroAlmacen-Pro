@@ -28,7 +28,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   String _category = 'Fertilizante';
   String _presentation = 'Saco';
   String _presentationUnit = 'kg';
-  String? _photoPath;
+  final List<String> _photos = [];
   bool _saving = false;
 
   bool get _isEditing => widget.product != null;
@@ -48,7 +48,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       _category = p.category;
       _presentation = p.presentation;
       _presentationUnit = p.presentationUnit;
-      _photoPath = p.photoPath;
+      _photos.addAll(p.allPhotoPaths);
     }
   }
 
@@ -60,11 +60,15 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     super.dispose();
   }
 
-  Future<void> _pickPhoto(ImageSource source) async {
+  Future<void> _addPhoto(ImageSource source) async {
     try {
       final path = await ImageService.pickAndSaveProductImage(source);
       if (path != null && mounted) {
-        setState(() => _photoPath = path);
+        setState(() {
+          if (!_photos.contains(path)) {
+            _photos.add(path);
+          }
+        });
       }
     } catch (e) {
       if (!mounted) return;
@@ -74,8 +78,9 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     }
   }
 
-  void _showPhotoOptions() {
-    final hasPhoto = _photoPath != null && File(_photoPath!).existsSync();
+  void _showPhotoItemOptions(int index) {
+    final path = _photos[index];
+    final exists = File(path).existsSync();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -83,47 +88,44 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (hasPhoto)
+            if (exists)
               ListTile(
                 leading: const Icon(Icons.zoom_in_rounded, color: AppColors.info),
                 title: const Text('Ver imagen ampliada'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  ImageViewerScreen.show(
+                  ImageViewerScreen.showGallery(
                     context,
-                    imagePath: _photoPath!,
+                    imagePaths: _photos,
+                    initialIndex: index,
                     title: _nameCtrl.text.trim().isEmpty
-                        ? 'Foto del producto'
+                        ? 'Fotos del producto'
                         : _nameCtrl.text.trim(),
                     subtitle: '$_category • $_presentation',
                   );
                 },
               ),
-            ListTile(
-              leading: const Icon(Icons.camera_alt_rounded, color: AppColors.primary),
-              title: const Text('Tomar foto con cámara'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickPhoto(ImageSource.camera);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_rounded, color: AppColors.primary),
-              title: const Text('Elegir de la galería'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickPhoto(ImageSource.gallery);
-              },
-            ),
-            if (_photoPath != null)
+            if (index > 0)
               ListTile(
-                leading: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
-                title: const Text('Quitar foto', style: TextStyle(color: AppColors.danger)),
+                leading: const Icon(Icons.star_rounded, color: AppColors.warning),
+                title: const Text('Usar como foto principal'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  setState(() => _photoPath = null);
+                  setState(() {
+                    final selected = _photos.removeAt(index);
+                    _photos.insert(0, selected);
+                  });
                 },
               ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
+              title: const Text('Quitar esta foto',
+                  style: TextStyle(color: AppColors.danger)),
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _photos.removeAt(index));
+              },
+            ),
           ],
         ),
       ),
@@ -140,6 +142,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       final minStock = minStockText.isEmpty ? 0.0 : double.parse(minStockText);
       final baseUnit = UnitConverter.baseUnitFor(_presentationUnit);
       final now = DateTime.now().toIso8601String();
+      final primaryPhoto = _photos.isNotEmpty ? _photos.first : null;
+      final extraPhotos = _photos.length > 1 ? _photos.sublist(1) : const <String>[];
 
       if (_isEditing) {
         final updated = widget.product!.copyWith(
@@ -149,8 +153,9 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           unitWeight: weight,
           presentationUnit: _presentationUnit,
           baseUnit: baseUnit,
-          photoPath: _photoPath,
-          clearPhoto: _photoPath == null,
+          photoPath: primaryPhoto,
+          clearPhoto: primaryPhoto == null,
+          extraPhotoPaths: extraPhotos,
           minStock: minStock,
           updatedAt: now,
         );
@@ -163,7 +168,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           unitWeight: weight,
           presentationUnit: _presentationUnit,
           baseUnit: baseUnit,
-          photoPath: _photoPath,
+          photoPath: primaryPhoto,
+          extraPhotoPaths: extraPhotos,
           minStock: minStock,
           currentStock: 0,
           createdAt: now,
@@ -189,7 +195,6 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   @override
   Widget build(BuildContext context) {
     final baseUnit = UnitConverter.baseUnitFor(_presentationUnit);
-    final hasPhoto = _photoPath != null && File(_photoPath!).existsSync();
 
     return Scaffold(
       appBar: AppBar(
@@ -200,56 +205,158 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // Selector de foto
-            Center(
-              child: GestureDetector(
-                onTap: _showPhotoOptions,
+            // Galería de múltiples fotos (varias presentaciones / diseños de proveedores)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 116,
-                      height: 116,
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryContainer,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.primary.withValues(alpha: 0.3), width: 1.5),
-                      ),
-                      child: hasPhoto
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(18),
-                              child: Image.file(
-                                File(_photoPath!),
-                                fit: BoxFit.cover,
-                              ),
-                            )
-                          : Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: const [
-                                Icon(Icons.add_a_photo_rounded,
-                                    size: 36, color: AppColors.primary),
-                                SizedBox(height: 6),
-                                Text(
-                                  'Agregar foto',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.primary,
-                                  ),
-                                ),
-                              ],
+                    Row(
+                      children: [
+                        const Icon(Icons.photo_library_outlined,
+                            color: AppColors.primary, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Fotos del producto (${_photos.length})',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
                             ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 6),
-                    TextButton.icon(
-                      onPressed: _showPhotoOptions,
-                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                      label: Text(hasPhoto ? 'Cambiar foto' : 'Foto del producto (opcional)'),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Puedes subir varias fotos si el saco, bolsa o bidón cambia de diseño según el proveedor.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    if (_photos.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 108,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _photos.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 10),
+                          itemBuilder: (_, idx) {
+                            final path = _photos[idx];
+                            final exists = File(path).existsSync();
+                            return GestureDetector(
+                              onTap: () => _showPhotoItemOptions(idx),
+                              child: Stack(
+                                children: [
+                                  Container(
+                                    width: 100,
+                                    height: 100,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primaryContainer,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: idx == 0
+                                            ? AppColors.primary
+                                            : AppColors.border,
+                                        width: idx == 0 ? 2 : 1,
+                                      ),
+                                    ),
+                                    child: exists
+                                        ? ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            child: Image.file(
+                                              File(path),
+                                              fit: BoxFit.cover,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.broken_image_outlined,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                  ),
+                                  if (idx == 0)
+                                    Positioned(
+                                      left: 4,
+                                      bottom: 12,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.primary,
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: const Text(
+                                          'Principal',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  Positioned(
+                                    right: 2,
+                                    top: 2,
+                                    child: InkWell(
+                                      onTap: () =>
+                                          setState(() => _photos.removeAt(idx)),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(3),
+                                        decoration: const BoxDecoration(
+                                          color: Colors.black54,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.close_rounded,
+                                          size: 14,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _addPhoto(ImageSource.camera),
+                            icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                            label: Text(
+                              _photos.isEmpty ? 'Tomar foto' : 'Otra foto',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _addPhoto(ImageSource.gallery),
+                            icon: const Icon(Icons.add_photo_alternate_outlined,
+                                size: 18),
+                            label: const Text('De galería'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
 
             TextFormField(
               controller: _nameCtrl,

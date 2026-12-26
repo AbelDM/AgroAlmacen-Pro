@@ -36,6 +36,12 @@ enum UserRole {
   bool get canRegisterMovements =>
       this == UserRole.superAdmin || this == UserRole.warehouseAssistant;
 
+  /// Editar ingresos o salidas ya registrados para corregir errores de captura.
+  bool get canEditMovements =>
+      this == UserRole.superAdmin ||
+      this == UserRole.warehouseManager ||
+      this == UserRole.warehouseAssistant;
+
   /// Regularizar/saldar entregas pendientes de deudas.
   bool get canSettleDebts =>
       this == UserRole.superAdmin || this == UserRole.warehouseAssistant;

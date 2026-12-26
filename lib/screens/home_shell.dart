@@ -28,7 +28,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _currentIndex = 0;
   int _refreshToken = 0;
   int _activeDebtCount = 0;
-  int _unsignedGuidesCount = 0;
+  int _incompleteEntriesCount = 0;
+  int _totalAlertsCount = 0;
 
   static const _titles = [
     'AgroAlmacén Pro',
@@ -67,7 +68,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {
         _activeDebtCount = summary.activeDebtCount;
-        _unsignedGuidesCount = summary.unsignedGuidesCount;
+        _incompleteEntriesCount = summary.incompleteEntrySignaturesCount;
+        _totalAlertsCount = summary.totalAlertsCount;
       });
     }
   }
@@ -125,6 +127,273 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       ),
     );
     _triggerGlobalRefresh();
+  }
+
+  Future<void> _showNotificationsCenter() async {
+    final incompleteEntries =
+        await DatabaseHelper.instance.getIncompleteSignatureEntries();
+    final pendingExits = await DatabaseHelper.instance.getMovements(
+      movementType: 'salida',
+      dispatchStatusFilter: 'pendiente',
+    );
+    final openDebts = await DatabaseHelper.instance.getDebts(onlyActive: true);
+    final lowStock =
+        await DatabaseHelper.instance.getProducts(onlyLowStock: true);
+    if (!mounted) return;
+
+    final hasAny = incompleteEntries.isNotEmpty ||
+        pendingExits.isNotEmpty ||
+        openDebts.isNotEmpty ||
+        lowStock.isNotEmpty;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.78,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.notifications_active_rounded,
+                        color: AppColors.primary, size: 24),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Notificaciones de Almacén',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    if (hasAny)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.warningContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${incompleteEntries.length + pendingExits.length + openDebts.length + lowStock.length} pendiente(s)',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const Divider(height: 18),
+                if (!hasAny)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          Icon(Icons.check_circle_outline_rounded,
+                              size: 46, color: AppColors.primary),
+                          SizedBox(height: 8),
+                          Text(
+                            '¡Todo al día!',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                          SizedBox(height: 4),
+                          Text(
+                            'No tienes firmas pendientes, salidas sin despachar ni deudas abiertas.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: AppColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else ...[
+                  if (incompleteEntries.isNotEmpty) ...[
+                    Text(
+                      'Firmas / Entregas pendientes en ingresos (${incompleteEntries.length})',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.warning,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...incompleteEntries.map((m) {
+                      final ref = m.hasVoucherNumber
+                          ? 'Guía ${m.voucherNumber}'
+                          : 'Ingreso #${m.id}';
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: AppColors.warning.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: ListTile(
+                          dense: true,
+                          leading: CircleAvatar(
+                            backgroundColor: AppColors.warningContainer,
+                            child: Text(
+                              '${m.completedEntryStepsCount}/3',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            '$ref • ${m.productName}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13.5),
+                          ),
+                          subtitle: Text(
+                            m.pendingEntryNotificationText,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF92400E),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _openGuidesControl();
+                          },
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 10),
+                  ],
+                  if (pendingExits.isNotEmpty) ...[
+                    Text(
+                      'Salidas pendientes de despacho (${pendingExits.length})',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.info,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...pendingExits.take(5).map((m) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            dense: true,
+                            leading: const CircleAvatar(
+                              backgroundColor: AppColors.infoContainer,
+                              child: Icon(Icons.local_shipping_outlined,
+                                  color: AppColors.info, size: 18),
+                            ),
+                            title: Text(
+                              '${m.productName} (-${Formatters.qtyWithUnit(m.exitBaseQty, m.productBaseUnit)})',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13.5),
+                            ),
+                            subtitle: Text(
+                              '${m.partnerName} • ${m.originDestination}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _openGuidesControl();
+                            },
+                          ),
+                        )),
+                    const SizedBox(height: 10),
+                  ],
+                  if (openDebts.isNotEmpty) ...[
+                    Text(
+                      'Deudas pendientes de entrega (${openDebts.length})',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.danger,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...openDebts.take(5).map((d) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            dense: true,
+                            leading: const CircleAvatar(
+                              backgroundColor: AppColors.dangerContainer,
+                              child: Icon(Icons.pending_actions_rounded,
+                                  color: AppColors.danger, size: 18),
+                            ),
+                            title: Text(
+                              '${d.productName} • Debe ${Formatters.qtyWithUnit(d.remainingQty, d.baseUnit)}',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13.5),
+                            ),
+                            subtitle: Text(
+                              '${d.requesterName} • ${d.destinationName}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _navigateToTab(3);
+                            },
+                          ),
+                        )),
+                    const SizedBox(height: 10),
+                  ],
+                  if (lowStock.isNotEmpty) ...[
+                    Text(
+                      'Productos con stock bajo (${lowStock.length})',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.warning,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...lowStock.take(5).map((p) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            dense: true,
+                            leading: const CircleAvatar(
+                              backgroundColor: AppColors.warningContainer,
+                              child: Icon(Icons.inventory_2_outlined,
+                                  color: AppColors.warning, size: 18),
+                            ),
+                            title: Text(
+                              p.name,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13.5),
+                            ),
+                            subtitle: Text(
+                              'Stock: ${Formatters.qtyWithUnit(p.currentStock, p.baseUnit)} (Mín.: ${Formatters.qtyWithUnit(p.minStock, p.baseUnit)})',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _navigateToTab(1);
+                            },
+                          ),
+                        )),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _showChangePinDialog() async {
@@ -312,8 +581,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 leading: const Icon(Icons.fact_check_outlined, color: AppColors.primary),
                 title: const Text('Control de Guías y Despachos'),
                 subtitle: Text(
-                  _unsignedGuidesCount > 0
-                      ? '$_unsignedGuidesCount guía(s) pendiente(s) de firma'
+                  _incompleteEntriesCount > 0
+                      ? '$_incompleteEntriesCount ingreso(s) con firmas/entrega pendiente(s)'
                       : 'Firmas, fotos y estado de salidas',
                   style: const TextStyle(fontSize: 12),
                 ),
@@ -485,6 +754,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ),
         actions: [
           IconButton(
+            tooltip: 'Notificaciones y pendientes',
+            icon: Badge(
+              isLabelVisible: _totalAlertsCount > 0,
+              backgroundColor: AppColors.danger,
+              label: Text('$_totalAlertsCount'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            onPressed: _showNotificationsCenter,
+          ),
+          IconButton(
             tooltip: 'Calculadora de Pesaje',
             icon: const Icon(Icons.calculate_outlined),
             onPressed: _openCalculator,
@@ -492,9 +771,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           IconButton(
             tooltip: 'Control de Guías y Despachos',
             icon: Badge(
-              isLabelVisible: _unsignedGuidesCount > 0,
+              isLabelVisible: _incompleteEntriesCount > 0,
               backgroundColor: AppColors.warning,
-              label: Text('$_unsignedGuidesCount'),
+              label: Text('$_incompleteEntriesCount'),
               child: const Icon(Icons.fact_check_outlined),
             ),
             onPressed: _openGuidesControl,

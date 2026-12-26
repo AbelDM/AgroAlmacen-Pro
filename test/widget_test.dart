@@ -958,5 +958,160 @@ void main() {
       expect(status.isAutoSyncActive, isFalse);
       expect(status.isAutoSyncDue(now: t0.add(const Duration(hours: 5))), isFalse);
     });
+
+    test('v1.6.0: edición de ingresos/salidas con recálculo de Kardex y deudas, hora exacta, múltiples fotos y notificaciones de firmas pendientes', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final ayudante = (await db.authenticate('ayudante', '1234'))!;
+      final actor = '${ayudante.fullName} (${ayudante.role.label})';
+      final products = await db.getProducts();
+      final urea = products.firstWhere((p) => p.name == 'Urea'); // Saco 50 kg
+      final azufertil = products.firstWhere((p) => p.name == 'Azufertil'); // Saco 50 kg
+
+      // 1. Múltiples fotos en un producto (varios diseños según proveedor)
+      await db.updateProduct(
+        urea.copyWith(
+          photoPath: '/tmp/urea_prov_a.jpg',
+          extraPhotoPaths: ['/tmp/urea_prov_b.jpg', '/tmp/urea_prov_c.jpg'],
+        ),
+      );
+      final ureaWithPhotos = (await db.getProductById(urea.id!))!;
+      expect(ureaWithPhotos.photosCount, 3);
+      expect(ureaWithPhotos.allPhotoPaths, [
+        '/tmp/urea_prov_a.jpg',
+        '/tmp/urea_prov_b.jpg',
+        '/tmp/urea_prov_c.jpg',
+      ]);
+
+      // 2. Ingreso con hora exacta y solo 2 de 3 firmas -> debe notificar que falta 1
+      final entry = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-26',
+        movementTime: '08:15',
+        voucherNumber: 'GR-0601',
+        partnerName: 'AgroProveedor SAC',
+        packagesCount: 2, // 100 kg
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        createdByUser: actor,
+        isSigned: true,
+        companySigned: true,
+        deliveredToBoss: false,
+      );
+      expect(entry.movement.effectiveTimeDisplay, '08:15');
+      expect(entry.movement.completedEntryStepsCount, 2);
+      expect(entry.movement.missingEntryStepsCount, 1);
+      expect(
+        entry.movement.pendingEntryNotificationText,
+        'Falta 1 de 3: Entrega firmada al Jefe',
+      );
+
+      var incomplete = await db.getIncompleteSignatureEntries();
+      expect(incomplete.length, 1);
+      var dash = await db.getDashboardSummary();
+      expect(dash.incompleteEntrySignaturesCount, 1);
+      expect(dash.totalMissingEntrySteps, 1);
+
+      // 3. Editar el ingreso para corregir cantidad (2 -> 4 sacos = 200 kg) y hora (08:30)
+      final editedEntry = await db.updateMovement(
+        movementId: entry.movement.id!,
+        productId: urea.id!,
+        date: '2026-12-26',
+        movementTime: '08:30',
+        voucherNumber: 'GR-0601-CORR',
+        partnerName: 'AgroProveedor SAC',
+        quantity: 4, // 200 kg
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        notes: 'Cantidad corregida de 2 a 4 sacos',
+        updatedByUser: actor,
+        isSigned: true,
+        companySigned: true,
+        deliveredToBoss: true,
+      );
+      expect(editedEntry.movement.entryBaseQty, 200.0);
+      expect(editedEntry.movement.balanceAfter, 200.0);
+      expect(editedEntry.movement.effectiveTimeDisplay, '08:30');
+      expect(editedEntry.movement.wasEdited, isTrue);
+      expect(editedEntry.movement.updatedByUser, actor);
+      expect(editedEntry.movement.missingEntryStepsCount, 0);
+
+      // Ya completó 3/3 -> desaparece de pendientes
+      incomplete = await db.getIncompleteSignatureEntries();
+      expect(incomplete, isEmpty);
+      dash = await db.getDashboardSummary();
+      expect(dash.incompleteEntrySignaturesCount, 0);
+      expect(dash.totalMissingEntrySteps, 0);
+
+      // 4. Registrar salida errónea por 250 kg (genera deuda de 50 kg) y corregirla a 120 kg
+      final exitRes = await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-26',
+        movementTime: '14:10',
+        partnerName: 'Ing. Mariela',
+        inputQuantity: 250,
+        inputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        createdByUser: actor,
+      );
+      expect(exitRes.createdDebt, isNotNull);
+      expect(exitRes.createdDebt!.remainingQty, 50.0);
+      expect((await db.getProductById(urea.id!))!.currentStock, 0.0);
+
+      final editedExit = await db.updateMovement(
+        movementId: exitRes.movement.id!,
+        productId: urea.id!,
+        date: '2026-12-26',
+        movementTime: '14:25',
+        voucherNumber: '',
+        partnerName: 'Ing. Mariela',
+        quantity: 120,
+        exitInputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        notes: 'Error corregido: solo salieron 120 kg',
+        updatedByUser: actor,
+        markDispatched: true,
+      );
+      expect(editedExit.movement.exitBaseQty, 120.0);
+      expect(editedExit.movement.balanceAfter, 80.0);
+      expect(editedExit.movement.effectiveTimeDisplay, '14:25');
+      expect(editedExit.movement.isDispatchedSuccessfully, isTrue);
+      expect((await db.getProductById(urea.id!))!.currentStock, 80.0);
+      expect(await db.getDebts(onlyActive: true, productId: urea.id!), isEmpty);
+
+      // 5. Cambiar el producto de un ingreso al editar -> recalcula stock de ambos productos
+      await db.updateMovement(
+        movementId: entry.movement.id!,
+        productId: azufertil.id!,
+        date: '2026-12-26',
+        movementTime: '08:30',
+        voucherNumber: 'GR-0601-AZU',
+        partnerName: 'AgroProveedor SAC',
+        quantity: 3, // 150 kg en Azufertil
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Cayma',
+        updatedByUser: actor,
+        isSigned: true,
+        companySigned: true,
+        deliveredToBoss: true,
+      );
+      expect((await db.getProductById(azufertil.id!))!.currentStock, 150.0);
+      expect((await db.getProductById(urea.id!))!.currentStock, 0.0);
+
+      // 6. Backup & Restore conserva múltiples fotos y hora exacta
+      final json = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(json);
+
+      final restoredUrea = (await db2.getProductById(urea.id!))!;
+      expect(restoredUrea.photosCount, 3);
+      final restoredMovs = await db2.getMovements(productId: azufertil.id!);
+      expect(restoredMovs.first.effectiveTimeDisplay, '08:30');
+      expect(restoredMovs.first.wasEdited, isTrue);
+    });
   });
 }

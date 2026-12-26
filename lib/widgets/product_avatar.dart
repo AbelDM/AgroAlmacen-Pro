@@ -20,21 +20,21 @@ class ProductAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasValidPhoto = product.photoPath != null &&
-        product.photoPath!.isNotEmpty &&
-        File(product.photoPath!).existsSync();
+    final validPhotos = product.allPhotoPaths
+        .where((p) => p.isNotEmpty && File(p).existsSync())
+        .toList();
 
     final isAgro = product.category == 'Agroquímico';
     final bgColor = isAgro ? AppColors.infoContainer : AppColors.primaryContainer;
     final fgColor = isAgro ? AppColors.info : AppColors.primary;
 
-    if (hasValidPhoto) {
+    if (validPhotos.isNotEmpty) {
       final img = Stack(
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Image.file(
-              File(product.photoPath!),
+              File(validPhotos.first),
               width: size,
               height: size,
               fit: BoxFit.cover,
@@ -46,16 +46,28 @@ class ProductAvatar extends StatelessWidget {
               right: 2,
               bottom: 2,
               child: Container(
-                padding: const EdgeInsets.all(2),
+                padding: EdgeInsets.symmetric(
+                  horizontal: validPhotos.length > 1 ? 4 : 2,
+                  vertical: 2,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.black54,
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: const Icon(
-                  Icons.zoom_in_rounded,
-                  size: 12,
-                  color: Colors.white,
-                ),
+                child: validPhotos.length > 1
+                    ? Text(
+                        '${validPhotos.length}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.zoom_in_rounded,
+                        size: 12,
+                        color: Colors.white,
+                      ),
               ),
             ),
         ],
@@ -64,9 +76,9 @@ class ProductAvatar extends StatelessWidget {
       if (!enableZoomOnTap) return img;
 
       return GestureDetector(
-        onTap: () => ImageViewerScreen.show(
+        onTap: () => ImageViewerScreen.showGallery(
           context,
-          imagePath: product.photoPath!,
+          imagePaths: validPhotos,
           title: product.name,
           subtitle: '${product.category} • ${product.presentationSummary}',
         ),

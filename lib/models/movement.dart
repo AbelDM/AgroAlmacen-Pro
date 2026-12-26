@@ -6,6 +6,7 @@ class KardexMovement {
   final String productPresentation;
   final String productBaseUnit;
   final String date; // YYYY-MM-DD
+  final String? movementTime; // HH:mm (hora exacta del ingreso o salida)
   final String voucherNumber; // Nro. comprobante / Nro. guía (opcional en salidas)
   final String partnerName; // Proveedor / Solicitante
   final String movementType; // 'ingreso' | 'salida' | 'stock_inicial'
@@ -22,6 +23,8 @@ class KardexMovement {
   final int? debtId;
   final String? createdByUser;
   final String createdAt;
+  final String? updatedAt;
+  final String? updatedByUser;
 
   // Documentación física, doble firma y entrega al jefe (v4 + v5 + v6)
   final String? documentPhotoPath; // Foto de guía de remisión (ingreso) o solicitud (salida)
@@ -58,6 +61,7 @@ class KardexMovement {
     this.productPresentation = '',
     this.productBaseUnit = 'kg',
     required this.date,
+    this.movementTime,
     required this.voucherNumber,
     required this.partnerName,
     required this.movementType,
@@ -74,6 +78,8 @@ class KardexMovement {
     this.debtId,
     this.createdByUser,
     required this.createdAt,
+    this.updatedAt,
+    this.updatedByUser,
     this.documentPhotoPath,
     this.invoicePhotoPath,
     this.documentType,
@@ -97,10 +103,26 @@ class KardexMovement {
   bool get isSupplierEntry => movementType == 'ingreso';
   bool get isEntry => movementType == 'ingreso' || movementType == 'stock_inicial';
   bool get isExit => movementType == 'salida';
+  bool get wasEdited => updatedAt != null && updatedAt!.trim().isNotEmpty;
   bool get hadShortage =>
       requestedBaseQty != null && (requestedBaseQty! - exitBaseQty) > 1e-6;
   double get shortageQty =>
       hadShortage ? (requestedBaseQty! - exitBaseQty) : 0.0;
+
+  /// Hora efectiva en formato HH:mm (usa `movementTime` o extrae la hora de `createdAt`).
+  String get effectiveTimeDisplay {
+    if (movementTime != null && movementTime!.trim().isNotEmpty) {
+      return movementTime!.trim();
+    }
+    try {
+      final dt = DateTime.parse(createdAt).toLocal();
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final mm = dt.minute.toString().padLeft(2, '0');
+      return '$hh:$mm';
+    } catch (_) {
+      return '';
+    }
+  }
 
   bool get hasVoucherNumber {
     final v = voucherNumber.trim();
@@ -113,6 +135,38 @@ class KardexMovement {
   /// Indica si un ingreso ya cumplió todo el flujo de firmas y entrega al Jefe.
   bool get isEntryWorkflowComplete =>
       isSupplierEntry && isSigned && companySigned && deliveredToBoss;
+
+  /// Cantidad de pasos/firmas completadas en un ingreso (0 a 3).
+  int get completedEntryStepsCount {
+    if (!isSupplierEntry) return 0;
+    return (isSigned ? 1 : 0) +
+        (companySigned ? 1 : 0) +
+        (deliveredToBoss ? 1 : 0);
+  }
+
+  /// Cantidad de pasos/firmas que aún faltan completar en un ingreso (0 a 3).
+  int get missingEntryStepsCount =>
+      isSupplierEntry ? (3 - completedEntryStepsCount) : 0;
+
+  /// Lista legible de las firmas/pasos faltantes en un ingreso.
+  List<String> get missingEntryStepLabels {
+    if (!isSupplierEntry) return const [];
+    return [
+      if (!isSigned) 'Firma para el proveedor',
+      if (!companySigned) 'Firma para la empresa',
+      if (!deliveredToBoss) 'Entrega firmada al Jefe',
+    ];
+  }
+
+  /// Mensaje directo de notificación para ingresos incompletos
+  /// (ej. "Falta 1 de 3: Entrega firmada al Jefe").
+  String get pendingEntryNotificationText {
+    if (!isSupplierEntry || missingEntryStepsCount == 0) return '';
+    if (missingEntryStepsCount == 1) {
+      return 'Falta 1 de 3: ${missingEntryStepLabels.first}';
+    }
+    return 'Faltan $missingEntryStepsCount de 3: ${missingEntryStepLabels.join(', ')}';
+  }
 
   /// Estado efectivo del despacho para salidas.
   /// Prioriza deuda abierta real si existe; en caso contrario usa `dispatchStatus`.
@@ -184,6 +238,7 @@ class KardexMovement {
       if (id != null) 'id': id,
       'product_id': productId,
       'date': date,
+      'movement_time': movementTime,
       'voucher_number': voucherNumber,
       'partner_name': partnerName,
       'movement_type': movementType,
@@ -200,6 +255,8 @@ class KardexMovement {
       'debt_id': debtId,
       'created_by_user': createdByUser,
       'created_at': createdAt,
+      'updated_at': updatedAt,
+      'updated_by_user': updatedByUser,
       'document_photo_path': documentPhotoPath,
       'invoice_photo_path': invoicePhotoPath,
       'document_type': documentType,
@@ -227,6 +284,7 @@ class KardexMovement {
       productPresentation: (map['product_presentation'] as String?) ?? '',
       productBaseUnit: (map['product_base_unit'] as String?) ?? 'kg',
       date: map['date'] as String,
+      movementTime: map['movement_time'] as String?,
       voucherNumber: (map['voucher_number'] as String?) ?? '',
       partnerName: map['partner_name'] as String,
       movementType: map['movement_type'] as String,
@@ -243,6 +301,8 @@ class KardexMovement {
       debtId: map['debt_id'] as int?,
       createdByUser: map['created_by_user'] as String?,
       createdAt: map['created_at'] as String,
+      updatedAt: map['updated_at'] as String?,
+      updatedByUser: map['updated_by_user'] as String?,
       documentPhotoPath: map['document_photo_path'] as String?,
       invoicePhotoPath: map['invoice_photo_path'] as String?,
       documentType: map['document_type'] as String?,

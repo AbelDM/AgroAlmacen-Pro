@@ -185,8 +185,56 @@ class _KardexScreenState extends State<KardexScreen> {
     }
   }
 
+  Future<void> _editMovement(KardexMovement m) async {
+    if (m.id == null || m.isInitialStock) return;
+    final res = await Navigator.push<Object?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MovementFormScreen(
+          initialType: m.movementType,
+          existingMovement: m,
+        ),
+      ),
+    );
+    if (res != null) {
+      await _load();
+      widget.onDataChanged();
+    }
+  }
+
+  Future<void> _notifyEntryStepStatus(int movementId, String stepDoneLabel) async {
+    final refreshed = await DatabaseHelper.instance.getMovements(
+      movementType: 'ingreso',
+      includeInitialStockInEntries: false,
+    );
+    final updated = refreshed.where((x) => x.id == movementId).firstOrNull;
+    if (!mounted || updated == null) return;
+    if (updated.missingEntryStepsCount > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warning,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            '$stepDoneLabel (${updated.completedEntryStepsCount}/3) • ${updated.pendingEntryNotificationText}',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.primary,
+          content: Text(
+            '$stepDoneLabel • ¡Ingreso completo (3/3)!',
+          ),
+        ),
+      );
+    }
+  }
+
   void _showDetails(KardexMovement m) {
     final user = AuthService.instance.currentUser;
+    final canEdit =
+        (user?.role.canEditMovements ?? false) && !m.isInitialStock && m.id != null;
     final canDelete = (user?.role.canDeleteMovements ?? false) &&
         (!m.isInitialStock || (user?.role.isSuperAdmin ?? false));
     final hasGuidePhoto = m.documentPhotoPath != null &&
@@ -195,6 +243,7 @@ class _KardexScreenState extends State<KardexScreen> {
     final hasInvoicePhoto = m.invoicePhotoPath != null &&
         m.invoicePhotoPath!.isNotEmpty &&
         File(m.invoicePhotoPath!).existsSync();
+    final timeStr = m.effectiveTimeDisplay;
 
     showModalBottomSheet<void>(
       context: context,
@@ -216,6 +265,15 @@ class _KardexScreenState extends State<KardexScreen> {
                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                   ),
+                  if (canEdit)
+                    IconButton(
+                      tooltip: 'Editar movimiento',
+                      icon: const Icon(Icons.edit_outlined, color: AppColors.info),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _editMovement(m);
+                      },
+                    ),
                   if (canDelete)
                     IconButton(
                       tooltip: 'Eliminar movimiento',
@@ -227,9 +285,43 @@ class _KardexScreenState extends State<KardexScreen> {
                     ),
                 ],
               ),
+              if (m.isSupplierEntry && m.missingEntryStepsCount > 0) ...[
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.warning),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.notifications_active_rounded,
+                          size: 18, color: AppColors.warning),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${m.completedEntryStepsCount}/3 completado • ${m.pendingEntryNotificationText}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const Divider(),
               _detailRow('Tipo:', m.typeLabel),
-              _detailRow('Fecha:', Formatters.dateDisplay(m.date)),
+              _detailRow(
+                'Fecha y Hora:',
+                timeStr.isNotEmpty
+                    ? '${Formatters.dateDisplay(m.date)} • $timeStr'
+                    : Formatters.dateDisplay(m.date),
+              ),
               if (m.hasVoucherNumber)
                 _detailRow('Nro. Comprobante / Guía:', m.voucherNumber),
               if (!m.isInitialStock)
@@ -292,6 +384,11 @@ class _KardexScreenState extends State<KardexScreen> {
               _detailRow('Origen / Destino:', m.originDestination),
               if (m.createdByUser != null && m.createdByUser!.isNotEmpty)
                 _detailRow('Registrado por:', m.createdByUser!),
+              if (m.wasEdited)
+                _detailRow(
+                  'Última edición:',
+                  '${m.updatedByUser ?? 'Editado'} • ${Formatters.dateTimeDisplay(m.updatedAt!)}',
+                ),
               if (m.notes != null && m.notes!.isNotEmpty)
                 _detailRow('Observaciones:', m.notes!),
 
@@ -366,13 +463,22 @@ class _KardexScreenState extends State<KardexScreen> {
                 ),
               ],
 
-              // Acciones operativas rápidas sobre guía/factura/firmas/despacho
+              // Acciones operativas rápidas sobre editar/guía/factura/firmas/despacho
               if (!m.isInitialStock && m.id != null) ...[
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    if (canEdit)
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _editMovement(m);
+                        },
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('Editar'),
+                      ),
                     OutlinedButton.icon(
                       onPressed: () async {
                         Navigator.pop(ctx);
@@ -383,6 +489,14 @@ class _KardexScreenState extends State<KardexScreen> {
                         );
                         await _load();
                         widget.onDataChanged();
+                        if (m.isSupplierEntry) {
+                          await _notifyEntryStepStatus(
+                            m.id!,
+                            !m.isSigned
+                                ? 'Firma 1 (Proveedor) registrada'
+                                : 'Firma 1 quitada',
+                          );
+                        }
                       },
                       icon: Icon(
                         m.isSigned ? Icons.check_circle_rounded : Icons.draw_rounded,
@@ -406,6 +520,12 @@ class _KardexScreenState extends State<KardexScreen> {
                           );
                           await _load();
                           widget.onDataChanged();
+                          await _notifyEntryStepStatus(
+                            m.id!,
+                            !m.companySigned
+                                ? 'Firma 2 (Empresa) registrada'
+                                : 'Firma 2 quitada',
+                          );
                         },
                         icon: Icon(
                           m.companySigned
@@ -430,6 +550,12 @@ class _KardexScreenState extends State<KardexScreen> {
                           );
                           await _load();
                           widget.onDataChanged();
+                          await _notifyEntryStepStatus(
+                            m.id!,
+                            !m.deliveredToBoss
+                                ? 'Entrega al Jefe registrada'
+                                : 'Entrega al Jefe desmarcada',
+                          );
                         },
                         icon: Icon(
                           m.deliveredToBoss
@@ -708,15 +834,21 @@ class _KardexScreenState extends State<KardexScreen> {
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            m.hasVoucherNumber
-                                                ? '${Formatters.dateDisplay(m.date)} • Guía: ${m.voucherNumber}'
-                                                : (m.isExit &&
-                                                        m.exitInputQty != null &&
-                                                        m.exitInputUnit != null &&
-                                                        m.exitInputUnit !=
-                                                            m.productBaseUnit
-                                                    ? '${Formatters.dateDisplay(m.date)} • ${Formatters.qtyWithUnit(m.exitInputQty!, m.exitInputUnit!)}'
-                                                    : Formatters.dateDisplay(m.date)),
+                                            () {
+                                              final dtPart = m.effectiveTimeDisplay.isNotEmpty
+                                                  ? '${Formatters.dateDisplay(m.date)} ${m.effectiveTimeDisplay}'
+                                                  : Formatters.dateDisplay(m.date);
+                                              if (m.hasVoucherNumber) {
+                                                return '$dtPart • Guía: ${m.voucherNumber}';
+                                              }
+                                              if (m.isExit &&
+                                                  m.exitInputQty != null &&
+                                                  m.exitInputUnit != null &&
+                                                  m.exitInputUnit != m.productBaseUnit) {
+                                                return '$dtPart • ${Formatters.qtyWithUnit(m.exitInputQty!, m.exitInputUnit!)}';
+                                              }
+                                              return dtPart;
+                                            }(),
                                             style: const TextStyle(
                                               fontSize: 12.5,
                                               color: AppColors.textSecondary,
@@ -749,6 +881,20 @@ class _KardexScreenState extends State<KardexScreen> {
                                         runSpacing: 4,
                                         children: [
                                           if (m.isSupplierEntry) ...[
+                                            if (m.missingEntryStepsCount > 0)
+                                              _chip(
+                                                m.missingEntryStepsCount == 1
+                                                    ? '⚠ Falta 1 (${m.completedEntryStepsCount}/3)'
+                                                    : '⚠ Faltan ${m.missingEntryStepsCount} (${m.completedEntryStepsCount}/3)',
+                                                const Color(0xFF92400E),
+                                                AppColors.warningContainer,
+                                              )
+                                            else
+                                              _chip(
+                                                '✓ Completo 3/3',
+                                                AppColors.primary,
+                                                AppColors.primaryContainer,
+                                              ),
                                             _chip(
                                               m.isSigned ? 'Prov. ✓' : 'Prov. pend.',
                                               m.isSigned
@@ -816,6 +962,12 @@ class _KardexScreenState extends State<KardexScreen> {
                                               AppColors.info,
                                               AppColors.infoContainer,
                                             ),
+                                          if (m.wasEdited)
+                                            _chip(
+                                              'Editado',
+                                              AppColors.info,
+                                              AppColors.infoContainer,
+                                            ),
                                         ],
                                       ),
                                       if (m.isSupplierEntry &&
@@ -824,7 +976,7 @@ class _KardexScreenState extends State<KardexScreen> {
                                         Padding(
                                           padding: const EdgeInsets.only(top: 4),
                                           child: Text(
-                                            'Firmó: ${m.signedBy ?? m.companySignedBy}',
+                                            'Firmó: ${m.signedBy ?? m.companySignedBy}${m.signedAt != null ? ' • ${Formatters.dateTimeDisplay(m.signedAt!)}' : ''}',
                                             style: const TextStyle(
                                               fontSize: 11,
                                               color: AppColors.textSecondary,
