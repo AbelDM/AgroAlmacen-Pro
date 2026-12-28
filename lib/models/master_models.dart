@@ -6,12 +6,14 @@ class Partner {
   final String name;
   final String role; // 'Solicitante' | 'Proveedor'
   final String? defaultCrop;
+  final String? defaultLocation;
 
   const Partner({
     this.id,
     required this.name,
     this.role = 'Solicitante',
     this.defaultCrop,
+    this.defaultLocation,
   });
 
   Map<String, Object?> toMap() => {
@@ -19,6 +21,7 @@ class Partner {
         'name': name,
         'role': role,
         'default_crop': defaultCrop,
+        'default_location': defaultLocation,
       };
 
   factory Partner.fromMap(Map<String, Object?> map) => Partner(
@@ -26,6 +29,7 @@ class Partner {
         name: map['name'] as String,
         role: (map['role'] as String?) ?? 'Solicitante',
         defaultCrop: map['default_crop'] as String?,
+        defaultLocation: map['default_location'] as String?,
       );
 }
 
@@ -84,7 +88,7 @@ class GuidesSummary {
   final int signedReceivedGuides; // Firma 1: Proveedor
   final int unsignedReceivedGuides;
   final int companySignedGuides; // Firma 2: Empresa
-  final int deliveredToBossGuides; // Paso 3: Entregadas firmadas al Jefe
+  final int deliveredToBossGuides; // Paso 3: Entregadas/Recibidas por Jefe
   final int pendingBossDeliveryGuides;
   final int totalExitRequests; // Salidas registradas
   final int dispatchedExits;
@@ -158,5 +162,156 @@ class ReportFilters {
     this.cropName,
     this.locationName,
     this.partnerName,
+  });
+}
+
+/// Anotación libre general del almacén con fecha, hora y autor.
+class WarehouseNote {
+  final int? id;
+  final String? title;
+  final String content;
+  final String? createdByUser;
+  final String createdAt;
+  final String? updatedAt;
+
+  const WarehouseNote({
+    this.id,
+    this.title,
+    required this.content,
+    this.createdByUser,
+    required this.createdAt,
+    this.updatedAt,
+  });
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'title': title,
+        'content': content,
+        'created_by_user': createdByUser,
+        'created_at': createdAt,
+        'updated_at': updatedAt,
+      };
+
+  factory WarehouseNote.fromMap(Map<String, Object?> map) => WarehouseNote(
+        id: map['id'] as int?,
+        title: map['title'] as String?,
+        content: map['content'] as String,
+        createdByUser: map['created_by_user'] as String?,
+        createdAt: map['created_at'] as String,
+        updatedAt: map['updated_at'] as String?,
+      );
+}
+
+/// Registro histórico de cada edición realizada sobre un ingreso o salida
+/// para control y auditoría del Jefe de Almacén.
+class MovementEditLog {
+  final int? id;
+  final int movementId;
+  final int productId;
+  final String productName;
+  final String movementType; // 'ingreso' | 'salida'
+  final String editedByUser;
+  final String editedAt;
+  final String changesSummary;
+
+  const MovementEditLog({
+    this.id,
+    required this.movementId,
+    required this.productId,
+    required this.productName,
+    required this.movementType,
+    required this.editedByUser,
+    required this.editedAt,
+    required this.changesSummary,
+  });
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'movement_id': movementId,
+        'product_id': productId,
+        'product_name': productName,
+        'movement_type': movementType,
+        'edited_by_user': editedByUser,
+        'edited_at': editedAt,
+        'changes_summary': changesSummary,
+      };
+
+  factory MovementEditLog.fromMap(Map<String, Object?> map) => MovementEditLog(
+        id: map['id'] as int?,
+        movementId: (map['movement_id'] as num).toInt(),
+        productId: (map['product_id'] as num).toInt(),
+        productName: (map['product_name'] as String?) ?? '',
+        movementType: (map['movement_type'] as String?) ?? 'salida',
+        editedByUser: (map['edited_by_user'] as String?) ?? 'Usuario',
+        editedAt: map['edited_at'] as String,
+        changesSummary: (map['changes_summary'] as String?) ?? '',
+      );
+}
+
+class ProductFlowStat {
+  final int productId;
+  final String productName;
+  final String category;
+  final String presentation;
+  final double unitWeightInBase;
+  final String baseUnit;
+  final double totalBaseQty;
+  final int movementsCount;
+
+  const ProductFlowStat({
+    required this.productId,
+    required this.productName,
+    required this.category,
+    required this.presentation,
+    required this.unitWeightInBase,
+    required this.baseUnit,
+    required this.totalBaseQty,
+    required this.movementsCount,
+  });
+}
+
+class GroupFlowStat {
+  final String label;
+  final double totalKg;
+  final double totalLiters;
+  final int movementsCount;
+
+  const GroupFlowStat({
+    required this.label,
+    required this.totalKg,
+    required this.totalLiters,
+    required this.movementsCount,
+  });
+}
+
+class PeriodStats {
+  final int entriesCount;
+  final int exitsCount;
+  final double totalEntriesKg;
+  final double totalEntriesLiters;
+  final double totalExitsKg;
+  final double totalExitsLiters;
+  final int distinctProductsEntered;
+  final int distinctProductsExited;
+  final int editsCount;
+  final List<ProductFlowStat> topExitedProducts;
+  final List<ProductFlowStat> topEnteredProducts;
+  final List<GroupFlowStat> exitsByLocation;
+  final List<GroupFlowStat> exitsByCrop;
+
+  const PeriodStats({
+    required this.entriesCount,
+    required this.exitsCount,
+    required this.totalEntriesKg,
+    required this.totalEntriesLiters,
+    required this.totalExitsKg,
+    required this.totalExitsLiters,
+    required this.distinctProductsEntered,
+    required this.distinctProductsExited,
+    required this.editsCount,
+    required this.topExitedProducts,
+    required this.topEnteredProducts,
+    required this.exitsByLocation,
+    required this.exitsByCrop,
   });
 }

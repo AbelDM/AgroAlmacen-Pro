@@ -104,11 +104,13 @@ class SeedData {
       name: 'Ing. Mariela',
       role: 'Solicitante',
       defaultCrop: 'Cebolla',
+      defaultLocation: 'Fundo Posada',
     ),
     Partner(
       name: 'Ing. Noni Nony',
       role: 'Solicitante',
       defaultCrop: 'Almácigo',
+      defaultLocation: 'Fundo Cayma',
     ),
   ];
 

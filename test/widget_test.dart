@@ -1113,5 +1113,181 @@ void main() {
       expect(restoredMovs.first.effectiveTimeDisplay, '08:30');
       expect(restoredMovs.first.wasEdited, isTrue);
     });
+
+    test('v1.7.0: relación Mariela/Nony, búsqueda sin tildes, autor en reporte Stock, notas generales, auditoría de ediciones y estadísticas', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      // 1. Relación automática Ingeniero -> Cultivo -> Fundo en SeedData
+      final partners = await db.getPartners();
+      final mariela = partners.firstWhere((p) => p.name == 'Ing. Mariela');
+      expect(mariela.defaultCrop, 'Cebolla');
+      expect(mariela.defaultLocation, 'Fundo Posada');
+
+      final nony = partners.firstWhere((p) => p.name == 'Ing. Noni Nony');
+      expect(nony.defaultCrop, 'Almácigo');
+      expect(nony.defaultLocation, 'Fundo Cayma');
+
+      // 2. Búsqueda sin importar tildes (productos y movimientos)
+      expect(Formatters.matchesQuery('Ácido bórico', 'acido borico'), isTrue);
+      expect(
+        Formatters.matchesQuery('Fosfato Monopotásico', 'fosfato monopotasico'),
+        isTrue,
+      );
+      final foundBorico = await db.getProducts(searchQuery: 'acido borico');
+      expect(foundBorico.any((p) => p.name == 'Ácido bórico'), isTrue);
+      final foundMonopot =
+          await db.getProducts(searchQuery: 'fosfato monopotasico');
+      expect(foundMonopot.any((p) => p.name == 'Fosfato Monopotásico'), isTrue);
+
+      // 3. Reporte de Stock PDF y Excel incluye quién elabora el reporte
+      final allProds = await db.getProducts();
+      final stockPdf = await ReportService.buildStockPdf(
+        products: allProds,
+        filtersSummary: 'Todos',
+        generatedBy: 'Jefe de Almacén (Jefe de Almacén)',
+      );
+      expect(stockPdf.sublist(0, 4), [0x25, 0x50, 0x44, 0x46]);
+
+      final stockExcel = ReportService.buildStockExcel(
+        products: allProds,
+        generatedBy: 'Jefe de Almacén (Jefe de Almacén)',
+      );
+      expect(stockExcel.sublist(0, 2), [0x50, 0x4B]);
+
+      // 4. Notas Generales con fecha, hora, búsqueda sin tildes y edición
+      final note = await db.insertWarehouseNote(
+        title: 'Revisión de almacén',
+        content: 'Llegó camión con ácido cítrico y sacos de urea',
+        createdByUser: 'Ayudante de Almacén (Ayudante de Almacén)',
+      );
+      expect(note.id, isNotNull);
+      expect(note.createdAt, isNotEmpty);
+
+      final notesFound = await db.getWarehouseNotes(searchQuery: 'acido citrico');
+      expect(notesFound.length, 1);
+      expect(notesFound.first.title, 'Revisión de almacén');
+
+      await db.updateWarehouseNote(
+        id: note.id!,
+        title: 'Revisión completada',
+        content: 'Todo conforme en el depósito',
+      );
+      final updatedNotes = await db.getWarehouseNotes();
+      expect(updatedNotes.first.title, 'Revisión completada');
+      expect(updatedNotes.first.updatedAt, isNotNull);
+
+      // 5. Auditoría de ediciones de movimientos y Estadísticas semanales/mensuales
+      final urea = allProds.firstWhere((p) => p.name == 'Urea'); // 50 kg
+      final vitaris = allProds.firstWhere((p) => p.name == 'Vitaris'); // 20 L
+
+      final entryUrea = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-28',
+        movementTime: '08:00',
+        voucherNumber: 'GR-0701',
+        partnerName: 'AgroProveedor SAC',
+        packagesCount: 4, // 200 kg
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Posada',
+        createdByUser: 'Ayudante de Almacén (Ayudante de Almacén)',
+      );
+      await db.recordEntry(
+        productId: vitaris.id!,
+        date: '2026-12-28',
+        movementTime: '09:00',
+        voucherNumber: 'GR-0702',
+        partnerName: 'AgroQuim SAC',
+        packagesCount: 2, // 40 L
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Cayma',
+        createdByUser: 'Ayudante de Almacén (Ayudante de Almacén)',
+      );
+      final exitUrea = await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-28',
+        movementTime: '10:30',
+        partnerName: 'Ing. Mariela',
+        inputQuantity: 80,
+        inputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Posada',
+        createdByUser: 'Ayudante de Almacén (Ayudante de Almacén)',
+      );
+      await db.recordExit(
+        productId: vitaris.id!,
+        date: '2026-12-28',
+        movementTime: '11:15',
+        partnerName: 'Ing. Noni Nony',
+        inputQuantity: 10,
+        inputUnit: 'L',
+        cropName: 'Almácigo',
+        originDestination: 'Fundo Cayma',
+        createdByUser: 'Ayudante de Almacén (Ayudante de Almacén)',
+      );
+
+      // Búsqueda sin tildes en movimientos (Almacigo -> Almácigo)
+      final movsAlmacigo = await db.getMovements(searchQuery: 'almacigo');
+      expect(movsAlmacigo.length, 2);
+
+      // Editar salida de Urea (80 -> 90 kg) -> debe crear registro en movement_edit_logs
+      await db.updateMovement(
+        movementId: exitUrea.movement.id!,
+        productId: urea.id!,
+        date: '2026-12-28',
+        movementTime: '10:45',
+        voucherNumber: '',
+        partnerName: 'Ing. Mariela',
+        quantity: 90,
+        exitInputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Posada',
+        updatedByUser: 'Luis Ayudante (Ayudante de Almacén)',
+        markDispatched: true,
+      );
+      final editLogs =
+          await db.getMovementEditLogs(movementId: exitUrea.movement.id!);
+      expect(editLogs.length, 1);
+      expect(editLogs.first.editedByUser, 'Luis Ayudante (Ayudante de Almacén)');
+      expect(editLogs.first.changesSummary, contains('80 kg → 90 kg'));
+      expect(editLogs.first.changesSummary, contains('10:30 → 10:45'));
+      expect(entryUrea.movement.id, isNotNull);
+
+      // Estadísticas del período
+      final stats = await db.getPeriodStats(
+        startDate: '2026-12-22',
+        endDate: '2026-12-31',
+      );
+      expect(stats.entriesCount, 2);
+      expect(stats.exitsCount, 2);
+      expect(stats.totalEntriesKg, 200.0);
+      expect(stats.totalEntriesLiters, 40.0);
+      expect(stats.totalExitsKg, 90.0);
+      expect(stats.totalExitsLiters, 10.0);
+      expect(stats.distinctProductsEntered, 2);
+      expect(stats.distinctProductsExited, 2);
+      expect(stats.topExitedProducts.first.productName, 'Urea');
+      expect(stats.topExitedProducts.first.totalBaseQty, 90.0);
+      expect(stats.topEnteredProducts.first.productName, 'Urea');
+      expect(stats.topEnteredProducts.first.totalBaseQty, 200.0);
+      expect(stats.exitsByLocation.map((e) => e.label),
+          containsAll(['Fundo Posada', 'Fundo Cayma']));
+      expect(stats.exitsByCrop.map((e) => e.label),
+          containsAll(['Cebolla', 'Almácigo']));
+
+      // 6. Backup & Restore conserva warehouse_notes y movement_edit_logs
+      final backup = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(backup);
+
+      final restoredNotes = await db2.getWarehouseNotes();
+      expect(restoredNotes.length, 1);
+      expect(restoredNotes.first.title, 'Revisión completada');
+
+      final restoredLogs = await db2.getMovementEditLogs();
+      expect(restoredLogs.length, 1);
+      expect(restoredLogs.first.editedByUser, 'Luis Ayudante (Ayudante de Almacén)');
+    });
   });
 }

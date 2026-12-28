@@ -187,12 +187,16 @@ class ReportService {
   static Future<Uint8List> buildStockPdf({
     required List<Product> products,
     required String filtersSummary,
+    String? generatedBy,
   }) async {
     final theme = await _loadPdfTheme();
+    final cleanAuthor = (generatedBy != null && generatedBy.trim().isNotEmpty)
+        ? generatedBy.trim()
+        : null;
     final doc = pw.Document(
       theme: theme,
       title: 'Reporte de Stock Actual - AgroAlmacén Pro',
-      author: 'AgroAlmacén Pro',
+      author: cleanAuthor ?? 'AgroAlmacén Pro',
     );
 
     final totalStockKg = products
@@ -245,6 +249,7 @@ class ReportService {
           title: 'REPORTE DE STOCK ACTUAL Y DEUDAS',
           periodLabel: 'Corte al ${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())}',
           filtersSummary: filtersSummary,
+          generatedBy: cleanAuthor,
         ),
         footer: (ctx) => _buildPdfFooter(ctx),
         build: (ctx) => [
@@ -290,6 +295,17 @@ class ReportService {
                     fontWeight: pw.FontWeight.bold,
                   ),
                 ),
+                if (cleanAuthor != null) ...[
+                  pw.SizedBox(height: 4),
+                  pw.Text(
+                    _pdfSafe('Elaborado por: $cleanAuthor'),
+                    style: pw.TextStyle(
+                      fontSize: 9,
+                      fontWeight: pw.FontWeight.bold,
+                      color: _pdfGreen,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -418,6 +434,7 @@ class ReportService {
     required String title,
     required String periodLabel,
     required String filtersSummary,
+    String? generatedBy,
   }) {
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -448,6 +465,17 @@ class ReportService {
           _pdfSafe('$periodLabel  |  $filtersSummary'),
           style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
         ),
+        if (generatedBy != null && generatedBy.trim().isNotEmpty) ...[
+          pw.SizedBox(height: 2),
+          pw.Text(
+            _pdfSafe('Elaborado por: ${generatedBy.trim()}'),
+            style: pw.TextStyle(
+              fontSize: 9,
+              fontWeight: pw.FontWeight.bold,
+              color: _pdfGreen,
+            ),
+          ),
+        ],
         pw.Divider(color: _pdfGreen, thickness: 1.2),
       ],
     );
@@ -565,7 +593,10 @@ class ReportService {
     return Uint8List.fromList(bytes ?? []);
   }
 
-  static Uint8List buildStockExcel({required List<Product> products}) {
+  static Uint8List buildStockExcel({
+    required List<Product> products,
+    String? generatedBy,
+  }) {
     final excel = Excel.createExcel();
     const sheetName = 'Stock_Actual';
     excel.rename(excel.getDefaultSheet() ?? 'Sheet1', sheetName);
@@ -577,12 +608,18 @@ class ReportService {
       backgroundColorHex: ExcelColor.fromHexString('#1B5E20'),
     );
 
+    final cleanAuthor = (generatedBy != null && generatedBy.trim().isNotEmpty)
+        ? generatedBy.trim()
+        : null;
+
     sheet.appendRow([
       TextCellValue(
         'AGROALMACÉN PRO - STOCK ACTUAL (${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())})',
       ),
     ]);
-    sheet.appendRow([]);
+    sheet.appendRow([
+      if (cleanAuthor != null) TextCellValue('Elaborado por: $cleanAuthor'),
+    ]);
 
     final headers = [
       'Producto',

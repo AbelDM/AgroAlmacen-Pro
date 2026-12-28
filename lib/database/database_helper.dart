@@ -25,7 +25,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 7;
+  static const int _dbVersion = 8;
 
   static String _nowTimeHm() {
     final now = DateTime.now();
@@ -78,9 +78,62 @@ class DatabaseHelper {
           if (oldVersion < 7) {
             await _migrateV6ToV7(db);
           }
+          if (oldVersion < 8) {
+            await _migrateV7ToV8(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _createNotesAndEditLogTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS warehouse_notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT,
+        content TEXT NOT NULL,
+        created_by_user TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS movement_edit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        movement_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        product_name TEXT NOT NULL,
+        movement_type TEXT NOT NULL,
+        edited_by_user TEXT NOT NULL,
+        edited_at TEXT NOT NULL,
+        changes_summary TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _migrateV7ToV8(Database db) async {
+    final partnerCols = await db.rawQuery('PRAGMA table_info(partners)');
+    final partnerNames = partnerCols.map((c) => c['name'] as String).toSet();
+    if (!partnerNames.contains('default_location')) {
+      await db.execute('ALTER TABLE partners ADD COLUMN default_location TEXT');
+    }
+
+    // Relacionar automáticamente las ingenieras existentes con su cultivo y fundo habitual
+    await db.execute('''
+      UPDATE partners
+      SET default_crop = 'Cebolla', default_location = 'Fundo Posada'
+      WHERE LOWER(name) LIKE '%mariela%'
+        AND (default_location IS NULL OR TRIM(default_location) = '')
+    ''');
+    await db.execute('''
+      UPDATE partners
+      SET default_crop = 'Almácigo', default_location = 'Fundo Cayma'
+      WHERE (LOWER(name) LIKE '%noni%' OR LOWER(name) LIKE '%nony%')
+        AND (default_location IS NULL OR TRIM(default_location) = '')
+    ''');
+
+    await _createNotesAndEditLogTables(db);
   }
 
   Future<void> _migrateV6ToV7(Database db) async {
@@ -351,7 +404,8 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
         role TEXT NOT NULL DEFAULT 'Solicitante',
-        default_crop TEXT
+        default_crop TEXT,
+        default_location TEXT
       )
     ''');
 
@@ -371,10 +425,12 @@ class DatabaseHelper {
 
     await _createUsersAndSessionTables(db);
     await _createSettingsTable(db);
+    await _createNotesAndEditLogTables(db);
 
     await db.execute('CREATE INDEX idx_movements_product_date ON movements(product_id, date, id)');
     await db.execute('CREATE INDEX idx_movements_date ON movements(date)');
     await db.execute('CREATE INDEX idx_debts_product_status ON debts(product_id, status)');
+    await db.execute('CREATE INDEX idx_edit_logs_movement ON movement_edit_logs(movement_id, edited_at)');
   }
 
   Future<void> _seedInitialData(Database db) async {
@@ -413,10 +469,6 @@ class DatabaseHelper {
     final whereParts = <String>[];
     final args = <Object?>[];
 
-    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      whereParts.add('LOWER(p.name) LIKE ?');
-      args.add('%${searchQuery.trim().toLowerCase()}%');
-    }
     if (category != null && category.isNotEmpty && category != 'Todos') {
       whereParts.add('p.category = ?');
       args.add(category);
@@ -440,7 +492,16 @@ class DatabaseHelper {
       ORDER BY p.category ASC, p.name COLLATE NOCASE ASC
     ''', args);
 
-    return rows.map(Product.fromMap).toList();
+    final products = rows.map(Product.fromMap).toList();
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      return products
+          .where((prod) =>
+              Formatters.matchesQuery(prod.name, searchQuery) ||
+              Formatters.matchesQuery(prod.category, searchQuery) ||
+              Formatters.matchesQuery(prod.presentation, searchQuery))
+          .toList();
+    }
+    return products;
   }
 
   Future<Product?> getProductById(int id) async {
@@ -955,6 +1016,20 @@ class DatabaseHelper {
       }
 
       final oldProductId = existing.productId;
+      final oldProdRows = await txn.query(
+        'products',
+        columns: ['name', 'presentation', 'base_unit'],
+        where: 'id = ?',
+        whereArgs: [oldProductId],
+        limit: 1,
+      );
+      final oldProductName = oldProdRows.isNotEmpty
+          ? (oldProdRows.first['name'] as String?) ?? 'Producto #$oldProductId'
+          : 'Producto #$oldProductId';
+      final oldPresentation = oldProdRows.isNotEmpty
+          ? (oldProdRows.first['presentation'] as String?) ?? 'Unidad'
+          : 'Unidad';
+
       final prodRows = await txn.query(
         'products',
         where: 'id = ?',
@@ -1007,8 +1082,62 @@ class DatabaseHelper {
       WarehouseDebt? updatedDebt;
       int activeDebtCount = 0;
       double activeDebtTotal = 0.0;
+      final changes = <String>[];
+
+      if (oldProductId != productId) {
+        changes.add('Producto: "$oldProductName" → "${product.name}"');
+      }
+      if (existing.date != date) {
+        changes.add(
+          'Fecha: ${Formatters.dateDisplay(existing.date)} → ${Formatters.dateDisplay(date)}',
+        );
+      }
+      if ((existing.movementTime ?? '').trim() != resolvedTime) {
+        changes.add(
+          'Hora: ${(existing.movementTime ?? '--:--')} → $resolvedTime',
+        );
+      }
+      if (existing.voucherNumber.trim() != voucherNumber.trim()) {
+        final oldV = existing.voucherNumber.trim().isEmpty
+            ? 'Sin guía'
+            : existing.voucherNumber.trim();
+        final newV = voucherNumber.trim().isEmpty
+            ? 'Sin guía'
+            : voucherNumber.trim();
+        changes.add('Comprobante: $oldV → $newV');
+      }
+      if (existing.partnerName.trim() != partnerName.trim()) {
+        changes.add(
+          'Prov./Solic.: ${existing.partnerName} → ${partnerName.trim()}',
+        );
+      }
+      if (existing.cropName.trim() != cropName.trim()) {
+        changes.add('Cultivo: ${existing.cropName} → ${cropName.trim()}');
+      }
+      if (existing.originDestination.trim() != originDestination.trim()) {
+        changes.add(
+          'Fundo: ${existing.originDestination} → ${originDestination.trim()}',
+        );
+      }
+      final oldNotesClean = (existing.notes ?? '').trim();
+      final newNotesClean = (notes ?? '').trim();
+      if (oldNotesClean != newNotesClean) {
+        changes.add('Observaciones actualizadas');
+      }
 
       if (existing.isSupplierEntry) {
+        final oldPkgs = existing.entryPackages ?? 0;
+        final newPkgs = UnitConverter.roundQty(quantity);
+        if ((oldPkgs - newPkgs).abs() > 1e-6 || oldProductId != productId) {
+          changes.add(
+            'Ingreso: ${Formatters.number(oldPkgs)} $oldPresentation → ${Formatters.number(newPkgs)} ${product.presentation}',
+          );
+        }
+        if (existing.isSigned != nextIsSigned ||
+            existing.companySigned != nextCompanySigned ||
+            existing.deliveredToBoss != nextDeliveredToBoss) {
+          changes.add('Estado de firmas actualizado');
+        }
         final entryBaseQty = UnitConverter.packagesToBase(
           packageCount: quantity,
           unitWeightInBase: product.unitWeightInBase,
@@ -1072,6 +1201,18 @@ class DatabaseHelper {
             (exitInputUnit != null && exitInputUnit.trim().isNotEmpty)
                 ? exitInputUnit.trim()
                 : (existing.exitInputUnit ?? product.baseUnit);
+        final oldExitQty = existing.exitInputQty ?? existing.exitBaseQty;
+        final oldExitUnit = existing.exitInputUnit ?? product.baseUnit;
+        final newExitQty = UnitConverter.roundQty(quantity);
+        if ((oldExitQty - newExitQty).abs() > 1e-6 ||
+            oldExitUnit != resolvedUnit ||
+            oldProductId != productId) {
+          final oldU = oldExitUnit == 'presentation' ? oldPresentation : oldExitUnit;
+          final newU = resolvedUnit == 'presentation' ? product.presentation : resolvedUnit;
+          changes.add(
+            'Salida: ${Formatters.number(oldExitQty)} $oldU → ${Formatters.number(newExitQty)} $newU',
+          );
+        }
         final requestedBase = UnitConverter.toBaseUnit(
           inputQuantity: quantity,
           inputUnit: resolvedUnit,
@@ -1235,6 +1376,20 @@ class DatabaseHelper {
           await _recalculateProductKardex(txn, oldProductId, now);
         }
       }
+
+      // Guardar registro permanente de auditoría de edición (para control del Jefe)
+      final summaryText = changes.isEmpty
+          ? 'Edición guardada (actualización de fotos/estado)'
+          : changes.join(' · ');
+      await txn.insert('movement_edit_logs', {
+        'movement_id': movementId,
+        'product_id': productId,
+        'product_name': product.name,
+        'movement_type': existing.movementType,
+        'edited_by_user': cleanEditor ?? 'Usuario',
+        'edited_at': now,
+        'changes_summary': summaryText,
+      });
 
       final savedMov = await _getMovementByIdTxn(txn, movementId);
       return MovementResult(
@@ -1582,18 +1737,11 @@ class DatabaseHelper {
         "((m.document_photo_path IS NOT NULL AND TRIM(m.document_photo_path) != '') OR (m.invoice_photo_path IS NOT NULL AND TRIM(m.invoice_photo_path) != ''))",
       );
     }
-    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      final q = '%${searchQuery.trim().toLowerCase()}%';
-      whereParts.add(
-        '(LOWER(p.name) LIKE ? OR LOWER(m.voucher_number) LIKE ? OR LOWER(m.partner_name) LIKE ? OR LOWER(m.origin_destination) LIKE ?)',
-      );
-      args.addAll([q, q, q, q]);
-    }
-
+    final hasSearch = searchQuery != null && searchQuery.trim().isNotEmpty;
     final whereClause =
         whereParts.isEmpty ? '' : 'WHERE ${whereParts.join(' AND ')}';
     final orderDir = ascending ? 'ASC' : 'DESC';
-    final limitClause = limit != null ? 'LIMIT $limit' : '';
+    final limitClause = (!hasSearch && limit != null) ? 'LIMIT $limit' : '';
 
     final rows = await db.rawQuery('''
       SELECT m.*,
@@ -1611,7 +1759,22 @@ class DatabaseHelper {
       $limitClause
     ''', args);
 
-    return rows.map(KardexMovement.fromMap).toList();
+    var results = rows.map(KardexMovement.fromMap).toList();
+    if (hasSearch) {
+      results = results
+          .where((m) =>
+              Formatters.matchesQuery(m.productName, searchQuery) ||
+              Formatters.matchesQuery(m.voucherNumber, searchQuery) ||
+              Formatters.matchesQuery(m.partnerName, searchQuery) ||
+              Formatters.matchesQuery(m.originDestination, searchQuery) ||
+              Formatters.matchesQuery(m.cropName, searchQuery) ||
+              Formatters.matchesQuery(m.notes ?? '', searchQuery))
+          .toList();
+      if (limit != null && results.length > limit) {
+        results = results.take(limit).toList();
+      }
+    }
+    return results;
   }
 
   // ===========================================================================
@@ -2471,6 +2634,9 @@ class DatabaseHelper {
       'partners': await db.query('partners', orderBy: 'id ASC'),
       'crops': await db.query('crops', orderBy: 'id ASC'),
       'locations': await db.query('locations', orderBy: 'id ASC'),
+      'warehouse_notes': await db.query('warehouse_notes', orderBy: 'id ASC'),
+      'movement_edit_logs':
+          await db.query('movement_edit_logs', orderBy: 'id ASC'),
       if (embeddedPhotos.isNotEmpty) 'photos': embeddedPhotos,
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
@@ -2519,6 +2685,8 @@ class DatabaseHelper {
       await txn.delete('partners');
       await txn.delete('crops');
       await txn.delete('locations');
+      await txn.delete('warehouse_notes');
+      await txn.delete('movement_edit_logs');
 
       if (decoded['users'] is List && (decoded['users'] as List).isNotEmpty) {
         await txn.delete('users');
@@ -2583,7 +2751,290 @@ class DatabaseHelper {
       await insertRows('partners', decoded['partners']);
       await insertRows('crops', decoded['crops']);
       await insertRows('locations', decoded['locations']);
+      await insertRows('warehouse_notes', decoded['warehouse_notes']);
+      await insertRows('movement_edit_logs', decoded['movement_edit_logs']);
       await txn.execute('PRAGMA foreign_keys = ON');
     });
+  }
+
+  // ===========================================================================
+  // ANOTACIONES LIBRES GENERALES CON FECHA Y HORA
+  // ===========================================================================
+
+  Future<List<WarehouseNote>> getWarehouseNotes({String? searchQuery}) async {
+    final db = await database;
+    final rows = await db.query(
+      'warehouse_notes',
+      orderBy: 'created_at DESC, id DESC',
+    );
+    final list = rows.map(WarehouseNote.fromMap).toList();
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      return list
+          .where((n) =>
+              Formatters.matchesQuery(n.title ?? '', searchQuery) ||
+              Formatters.matchesQuery(n.content, searchQuery) ||
+              Formatters.matchesQuery(n.createdByUser ?? '', searchQuery))
+          .toList();
+    }
+    return list;
+  }
+
+  Future<WarehouseNote> insertWarehouseNote({
+    String? title,
+    required String content,
+    String? createdByUser,
+  }) async {
+    final cleanContent = content.trim();
+    if (cleanContent.isEmpty) {
+      throw ArgumentError('El contenido de la anotación no puede estar vacío.');
+    }
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final cleanTitle =
+        (title == null || title.trim().isEmpty) ? null : title.trim();
+    final cleanUser = (createdByUser == null || createdByUser.trim().isEmpty)
+        ? null
+        : createdByUser.trim();
+    final id = await db.insert('warehouse_notes', {
+      'title': cleanTitle,
+      'content': cleanContent,
+      'created_by_user': cleanUser,
+      'created_at': now,
+      'updated_at': null,
+    });
+    return WarehouseNote(
+      id: id,
+      title: cleanTitle,
+      content: cleanContent,
+      createdByUser: cleanUser,
+      createdAt: now,
+    );
+  }
+
+  Future<void> updateWarehouseNote({
+    required int id,
+    String? title,
+    required String content,
+  }) async {
+    final cleanContent = content.trim();
+    if (cleanContent.isEmpty) {
+      throw ArgumentError('El contenido de la anotación no puede estar vacío.');
+    }
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final cleanTitle =
+        (title == null || title.trim().isEmpty) ? null : title.trim();
+    await db.update(
+      'warehouse_notes',
+      {
+        'title': cleanTitle,
+        'content': cleanContent,
+        'updated_at': now,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteWarehouseNote(int id) async {
+    final db = await database;
+    await db.delete('warehouse_notes', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ===========================================================================
+  // HISTORIAL DE EDICIONES Y ESTADÍSTICAS PARA JEFE DE ALMACÉN
+  // ===========================================================================
+
+  Future<List<MovementEditLog>> getMovementEditLogs({
+    int? movementId,
+    String? searchQuery,
+    String? startDate,
+    String? endDate,
+  }) async {
+    final db = await database;
+    final whereParts = <String>[];
+    final args = <Object?>[];
+
+    if (movementId != null) {
+      whereParts.add('movement_id = ?');
+      args.add(movementId);
+    }
+    if (startDate != null && startDate.isNotEmpty) {
+      whereParts.add('SUBSTR(edited_at, 1, 10) >= ?');
+      args.add(startDate);
+    }
+    if (endDate != null && endDate.isNotEmpty) {
+      whereParts.add('SUBSTR(edited_at, 1, 10) <= ?');
+      args.add(endDate);
+    }
+
+    final rows = await db.query(
+      'movement_edit_logs',
+      where: whereParts.isEmpty ? null : whereParts.join(' AND '),
+      whereArgs: args.isEmpty ? null : args,
+      orderBy: 'edited_at DESC, id DESC',
+    );
+    final list = rows.map(MovementEditLog.fromMap).toList();
+    if (searchQuery != null && searchQuery.trim().isNotEmpty) {
+      return list
+          .where((l) =>
+              Formatters.matchesQuery(l.productName, searchQuery) ||
+              Formatters.matchesQuery(l.editedByUser, searchQuery) ||
+              Formatters.matchesQuery(l.changesSummary, searchQuery) ||
+              Formatters.matchesQuery(l.movementType, searchQuery))
+          .toList();
+    }
+    return list;
+  }
+
+  Future<PeriodStats> getPeriodStats({
+    required String startDate,
+    required String endDate,
+  }) async {
+    final db = await database;
+
+    final summaryRows = await db.rawQuery('''
+      SELECT
+        SUM(CASE WHEN m.movement_type = 'ingreso' THEN 1 ELSE 0 END) AS entries_cnt,
+        SUM(CASE WHEN m.movement_type = 'salida' THEN 1 ELSE 0 END) AS exits_cnt,
+        COALESCE(SUM(CASE WHEN m.movement_type = 'ingreso' AND p.base_unit = 'kg' THEN m.entry_base_qty ELSE 0 END), 0) AS entries_kg,
+        COALESCE(SUM(CASE WHEN m.movement_type = 'ingreso' AND p.base_unit = 'L' THEN m.entry_base_qty ELSE 0 END), 0) AS entries_l,
+        COALESCE(SUM(CASE WHEN m.movement_type = 'salida' AND p.base_unit = 'kg' THEN m.exit_base_qty ELSE 0 END), 0) AS exits_kg,
+        COALESCE(SUM(CASE WHEN m.movement_type = 'salida' AND p.base_unit = 'L' THEN m.exit_base_qty ELSE 0 END), 0) AS exits_l,
+        COUNT(DISTINCT CASE WHEN m.movement_type = 'ingreso' THEN m.product_id END) AS distinct_in,
+        COUNT(DISTINCT CASE WHEN m.movement_type = 'salida' THEN m.product_id END) AS distinct_out
+      FROM movements m
+      JOIN products p ON p.id = m.product_id
+      WHERE m.date >= ? AND m.date <= ?
+        AND m.movement_type IN ('ingreso', 'salida')
+    ''', [startDate, endDate]);
+
+    final s = summaryRows.first;
+    final editsCount = Sqflite.firstIntValue(await db.rawQuery('''
+          SELECT COUNT(*)
+          FROM movement_edit_logs
+          WHERE SUBSTR(edited_at, 1, 10) >= ? AND SUBSTR(edited_at, 1, 10) <= ?
+        ''', [startDate, endDate])) ??
+        0;
+
+    final topExitRows = await db.rawQuery('''
+      SELECT
+        p.id AS product_id,
+        p.name AS product_name,
+        p.category AS category,
+        p.presentation AS presentation,
+        p.unit_weight AS unit_weight,
+        p.presentation_unit AS presentation_unit,
+        p.base_unit AS base_unit,
+        COALESCE(SUM(m.exit_base_qty), 0) AS total_qty,
+        COUNT(m.id) AS mov_cnt
+      FROM movements m
+      JOIN products p ON p.id = m.product_id
+      WHERE m.movement_type = 'salida'
+        AND m.date >= ? AND m.date <= ?
+      GROUP BY p.id
+      HAVING total_qty > 0
+      ORDER BY total_qty DESC, mov_cnt DESC
+    ''', [startDate, endDate]);
+
+    final topEntryRows = await db.rawQuery('''
+      SELECT
+        p.id AS product_id,
+        p.name AS product_name,
+        p.category AS category,
+        p.presentation AS presentation,
+        p.unit_weight AS unit_weight,
+        p.presentation_unit AS presentation_unit,
+        p.base_unit AS base_unit,
+        COALESCE(SUM(m.entry_base_qty), 0) AS total_qty,
+        COUNT(m.id) AS mov_cnt
+      FROM movements m
+      JOIN products p ON p.id = m.product_id
+      WHERE m.movement_type = 'ingreso'
+        AND m.date >= ? AND m.date <= ?
+      GROUP BY p.id
+      HAVING total_qty > 0
+      ORDER BY total_qty DESC, mov_cnt DESC
+    ''', [startDate, endDate]);
+
+    ProductFlowStat mapFlow(Map<String, Object?> r) {
+      final uw = ((r['unit_weight'] as num?) ?? 1).toDouble();
+      final pu = (r['presentation_unit'] as String?) ?? 'kg';
+      return ProductFlowStat(
+        productId: (r['product_id'] as num).toInt(),
+        productName: (r['product_name'] as String?) ?? '',
+        category: (r['category'] as String?) ?? '',
+        presentation: (r['presentation'] as String?) ?? 'Saco',
+        unitWeightInBase: UnitConverter.presentationToBaseWeight(uw, pu),
+        baseUnit: (r['base_unit'] as String?) ?? 'kg',
+        totalBaseQty: UnitConverter.roundQty(
+          ((r['total_qty'] as num?) ?? 0).toDouble(),
+        ),
+        movementsCount: (r['mov_cnt'] as num?)?.toInt() ?? 0,
+      );
+    }
+
+    final byLocRows = await db.rawQuery('''
+      SELECT
+        m.origin_destination AS label,
+        COALESCE(SUM(CASE WHEN p.base_unit = 'kg' THEN m.exit_base_qty ELSE 0 END), 0) AS total_kg,
+        COALESCE(SUM(CASE WHEN p.base_unit = 'L' THEN m.exit_base_qty ELSE 0 END), 0) AS total_l,
+        COUNT(m.id) AS mov_cnt
+      FROM movements m
+      JOIN products p ON p.id = m.product_id
+      WHERE m.movement_type = 'salida'
+        AND m.date >= ? AND m.date <= ?
+      GROUP BY m.origin_destination
+      ORDER BY (total_kg + total_l) DESC, mov_cnt DESC
+    ''', [startDate, endDate]);
+
+    final byCropRows = await db.rawQuery('''
+      SELECT
+        m.crop_name AS label,
+        COALESCE(SUM(CASE WHEN p.base_unit = 'kg' THEN m.exit_base_qty ELSE 0 END), 0) AS total_kg,
+        COALESCE(SUM(CASE WHEN p.base_unit = 'L' THEN m.exit_base_qty ELSE 0 END), 0) AS total_l,
+        COUNT(m.id) AS mov_cnt
+      FROM movements m
+      JOIN products p ON p.id = m.product_id
+      WHERE m.movement_type = 'salida'
+        AND m.date >= ? AND m.date <= ?
+      GROUP BY m.crop_name
+      ORDER BY (total_kg + total_l) DESC, mov_cnt DESC
+    ''', [startDate, endDate]);
+
+    GroupFlowStat mapGroup(Map<String, Object?> r) => GroupFlowStat(
+          label: (r['label'] as String?) ?? 'Sin especificar',
+          totalKg: UnitConverter.roundQty(
+            ((r['total_kg'] as num?) ?? 0).toDouble(),
+          ),
+          totalLiters: UnitConverter.roundQty(
+            ((r['total_l'] as num?) ?? 0).toDouble(),
+          ),
+          movementsCount: (r['mov_cnt'] as num?)?.toInt() ?? 0,
+        );
+
+    return PeriodStats(
+      entriesCount: (s['entries_cnt'] as num?)?.toInt() ?? 0,
+      exitsCount: (s['exits_cnt'] as num?)?.toInt() ?? 0,
+      totalEntriesKg: UnitConverter.roundQty(
+        ((s['entries_kg'] as num?) ?? 0).toDouble(),
+      ),
+      totalEntriesLiters: UnitConverter.roundQty(
+        ((s['entries_l'] as num?) ?? 0).toDouble(),
+      ),
+      totalExitsKg: UnitConverter.roundQty(
+        ((s['exits_kg'] as num?) ?? 0).toDouble(),
+      ),
+      totalExitsLiters: UnitConverter.roundQty(
+        ((s['exits_l'] as num?) ?? 0).toDouble(),
+      ),
+      distinctProductsEntered: (s['distinct_in'] as num?)?.toInt() ?? 0,
+      distinctProductsExited: (s['distinct_out'] as num?)?.toInt() ?? 0,
+      editsCount: editsCount,
+      topExitedProducts: topExitRows.map(mapFlow).toList(),
+      topEnteredProducts: topEntryRows.map(mapFlow).toList(),
+      exitsByLocation: byLocRows.map(mapGroup).toList(),
+      exitsByCrop: byCropRows.map(mapGroup).toList(),
+    );
   }
 }

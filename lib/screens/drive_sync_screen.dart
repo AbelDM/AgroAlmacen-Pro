@@ -108,6 +108,11 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
       late final String mimeType;
       late final dynamic bytes;
 
+      final currentUser = AuthService.instance.currentUser;
+      final generatedBy = currentUser != null
+          ? '${currentUser.fullName} (${currentUser.role.label})'
+          : null;
+
       if (asPdf) {
         mimeType = 'application/pdf';
         switch (type) {
@@ -129,6 +134,7 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
             bytes = await ReportService.buildStockPdf(
               products: prods,
               filtersSummary: 'Catálogo completo',
+              generatedBy: generatedBy,
             );
             fileName = 'Stock_Actual_AgroAlmacen_$stamp.pdf';
             break;
@@ -160,7 +166,10 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
             break;
           case ReportType.stock:
             final prods = await DatabaseHelper.instance.getProducts();
-            bytes = ReportService.buildStockExcel(products: prods);
+            bytes = ReportService.buildStockExcel(
+              products: prods,
+              generatedBy: generatedBy,
+            );
             fileName = 'Stock_Actual_AgroAlmacen_$stamp.xlsx';
             break;
           case ReportType.debts:

@@ -10,8 +10,10 @@ import 'catalog_screen.dart';
 import 'dashboard_screen.dart';
 import 'debts_screen.dart';
 import 'drive_sync_screen.dart';
+import 'general_notes_screen.dart';
 import 'guides_control_screen.dart';
 import 'kardex_screen.dart';
+import 'manager_stats_screen.dart';
 import 'reports_screen.dart';
 import 'settings_masters_screen.dart';
 import 'users_management_screen.dart';
@@ -591,6 +593,35 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   _openGuidesControl();
                 },
               ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.sticky_note_2_outlined,
+                    color: AppColors.warning),
+                title: const Text('Notas Generales'),
+                subtitle: const Text(
+                  'Anotaciones libres del almacén con fecha y hora',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openGeneralNotes();
+                },
+              ),
+              if (user.role.canSetInitialStock)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.analytics_outlined,
+                      color: AppColors.info),
+                  title: const Text('Estadísticas y Control de Ediciones'),
+                  subtitle: const Text(
+                    'Resumen semanal/mensual y auditoría de correcciones',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openManagerStats();
+                  },
+                ),
               if (user.role.canManageUsers)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -707,6 +738,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _triggerGlobalRefresh();
   }
 
+  Future<void> _openGeneralNotes() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const GeneralNotesScreen()),
+    );
+    _triggerGlobalRefresh();
+  }
+
+  Future<void> _openManagerStats() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ManagerStatsScreen()),
+    );
+    _triggerGlobalRefresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = _user;
@@ -763,10 +810,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
             onPressed: _showNotificationsCenter,
           ),
+          if (user.role.canSetInitialStock)
+            IconButton(
+              tooltip: 'Estadísticas y Control de Ediciones',
+              icon: const Icon(Icons.analytics_outlined),
+              onPressed: _openManagerStats,
+            ),
           IconButton(
-            tooltip: 'Calculadora de Pesaje',
-            icon: const Icon(Icons.calculate_outlined),
-            onPressed: _openCalculator,
+            tooltip: 'Notas Generales',
+            icon: const Icon(Icons.sticky_note_2_outlined),
+            onPressed: _openGeneralNotes,
           ),
           IconButton(
             tooltip: 'Control de Guías y Despachos',

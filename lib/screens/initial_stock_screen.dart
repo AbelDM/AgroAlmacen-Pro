@@ -346,12 +346,14 @@ class _InitialStockScreenState extends State<InitialStockScreen> {
   Widget build(BuildContext context) {
     final completedCount = _allProducts.where((p) => p.initialStockSet).length;
     final totalCount = _allProducts.length;
-    final query = _searchCtrl.text.trim().toLowerCase();
+    final query = _searchCtrl.text.trim();
 
     final visibleProducts = _allProducts.where((p) {
       if (_showOnlyPending && p.initialStockSet) return false;
       if (!_showOnlyPending && !p.initialStockSet) return false;
-      if (query.isNotEmpty && !p.name.toLowerCase().contains(query)) return false;
+      if (query.isNotEmpty && !Formatters.matchesQuery(p.name, query)) {
+        return false;
+      }
       return true;
     }).toList();
 

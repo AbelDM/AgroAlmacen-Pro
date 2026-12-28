@@ -364,18 +364,12 @@ class _KardexScreenState extends State<KardexScreen> {
                       : 'Pendiente de firma',
                 ),
                 _detailRow(
-                  '3. Entrega al Jefe:',
+                  '3. Entrega / Recepción Jefe:',
                   m.deliveredToBoss
-                      ? 'Entregado firmado${m.deliveredToBossBy != null ? ' (${m.deliveredToBossBy})' : ''}${m.deliveredToBossAt != null ? ' • ${Formatters.dateTimeDisplay(m.deliveredToBossAt!)}' : ''}'
-                      : 'Pendiente de entrega al Jefe',
+                      ? 'Recibido conforme${m.deliveredToBossBy != null ? ' (${m.deliveredToBossBy})' : ''}${m.deliveredToBossAt != null ? ' • ${Formatters.dateTimeDisplay(m.deliveredToBossAt!)}' : ''}'
+                      : 'Pendiente de confirmación del Jefe',
                 ),
-              ] else if (!m.isInitialStock)
-                _detailRow(
-                  'Firma:',
-                  m.isSigned
-                      ? 'Firmada${m.signedBy != null ? ' por ${m.signedBy}' : ''}${m.signedAt != null ? ' • ${Formatters.dateTimeDisplay(m.signedAt!)}' : ''}'
-                      : 'Pendiente de firma',
-                ),
+              ],
               _detailRow(
                 'Saldo posterior:',
                 Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit),
@@ -479,36 +473,46 @@ class _KardexScreenState extends State<KardexScreen> {
                         icon: const Icon(Icons.edit_outlined, size: 18),
                         label: const Text('Editar'),
                       ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await DatabaseHelper.instance.updateMovementSignature(
-                          movementId: m.id!,
-                          isSigned: !m.isSigned,
-                          actorLabel: _actorLabel,
-                        );
-                        await _load();
-                        widget.onDataChanged();
-                        if (m.isSupplierEntry) {
+                    if (m.wasEdited &&
+                        ((user?.role.isWarehouseManager ?? false) ||
+                            (user?.role.isSuperAdmin ?? false)))
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _showEditHistoryDialog(m);
+                        },
+                        icon: const Icon(Icons.history_edu_outlined, size: 18),
+                        label: const Text('Ver historial de ediciones'),
+                      ),
+                    if (m.isSupplierEntry &&
+                        !(user?.role.isWarehouseManager ?? false)) ...[
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await DatabaseHelper.instance.updateMovementSignature(
+                            movementId: m.id!,
+                            isSigned: !m.isSigned,
+                            actorLabel: _actorLabel,
+                          );
+                          await _load();
+                          widget.onDataChanged();
                           await _notifyEntryStepStatus(
                             m.id!,
                             !m.isSigned
                                 ? 'Firma 1 (Proveedor) registrada'
                                 : 'Firma 1 quitada',
                           );
-                        }
-                      },
-                      icon: Icon(
-                        m.isSigned ? Icons.check_circle_rounded : Icons.draw_rounded,
-                        size: 18,
+                        },
+                        icon: Icon(
+                          m.isSigned
+                              ? Icons.check_circle_rounded
+                              : Icons.draw_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          m.isSigned ? '1. Prov. ✓' : '1. Firmar Prov.',
+                        ),
                       ),
-                      label: Text(
-                        m.isSupplierEntry
-                            ? (m.isSigned ? '1. Prov. ✓' : '1. Firmar Prov.')
-                            : (m.isSigned ? 'Quitar firma' : 'Marcar como firmada'),
-                      ),
-                    ),
-                    if (m.isSupplierEntry) ...[
                       OutlinedButton.icon(
                         onPressed: () async {
                           Navigator.pop(ctx);
@@ -539,6 +543,8 @@ class _KardexScreenState extends State<KardexScreen> {
                               : '2. Firmar Empresa',
                         ),
                       ),
+                    ],
+                    if (m.isSupplierEntry)
                       OutlinedButton.icon(
                         onPressed: () async {
                           Navigator.pop(ctx);
@@ -553,8 +559,10 @@ class _KardexScreenState extends State<KardexScreen> {
                           await _notifyEntryStepStatus(
                             m.id!,
                             !m.deliveredToBoss
-                                ? 'Entrega al Jefe registrada'
-                                : 'Entrega al Jefe desmarcada',
+                                ? ((user?.role.isWarehouseManager ?? false)
+                                    ? 'Recibido conforme confirmado'
+                                    : 'Entrega al Jefe registrada')
+                                : 'Recepción conforme desmarcada',
                           );
                         },
                         icon: Icon(
@@ -564,15 +572,17 @@ class _KardexScreenState extends State<KardexScreen> {
                           size: 18,
                         ),
                         label: Text(
-                          m.deliveredToBoss
-                              ? '3. Entregado al Jefe ✓'
-                              : ((user?.role.isWarehouseManager ?? false) ||
-                                      (user?.role.isSuperAdmin ?? false)
-                                  ? '3. Confirmar recibido (Jefe)'
-                                  : '3. Entregar al Jefe'),
+                          (user?.role.isWarehouseManager ?? false)
+                              ? (m.deliveredToBoss
+                                  ? 'Recibido conforme ✓'
+                                  : 'Confirmar recibido conforme (Jefe)')
+                              : (m.deliveredToBoss
+                                  ? '3. Entregado al Jefe ✓'
+                                  : ((user?.role.isSuperAdmin ?? false)
+                                      ? '3. Confirmar recibido (Jefe)'
+                                      : '3. Entregar al Jefe')),
                         ),
                       ),
-                    ],
                     if (m.isExit && !m.isDispatchWithDebt)
                       OutlinedButton.icon(
                         onPressed: () async {
@@ -629,6 +639,79 @@ class _KardexScreenState extends State<KardexScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _showEditHistoryDialog(KardexMovement m) async {
+    if (m.id == null) return;
+    final logs = await DatabaseHelper.instance.getMovementEditLogs(
+      movementId: m.id!,
+    );
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.history_edu_outlined, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Historial de ediciones (${logs.length})',
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: logs.isEmpty
+              ? const Text(
+                  'No hay cambios detallados registrados para este movimiento.',
+                  style: TextStyle(color: AppColors.textSecondary),
+                )
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: logs.length,
+                  separatorBuilder: (_, _) => const Divider(height: 14),
+                  itemBuilder: (_, i) {
+                    final l = logs[i];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          Formatters.dateTimeDisplay(l.editedAt),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        Text(
+                          'Por: ${l.editedByUser}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.info,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          l.changesSummary,
+                          style: const TextStyle(fontSize: 12.5, height: 1.35),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cerrar'),
+          ),
+        ],
       ),
     );
   }
@@ -926,16 +1009,7 @@ class _KardexScreenState extends State<KardexScreen> {
                                                   ? AppColors.infoContainer
                                                   : AppColors.surface,
                                             ),
-                                          ] else
-                                            _chip(
-                                              m.isSigned ? 'Firmada ✓' : 'Sin firmar',
-                                              m.isSigned
-                                                  ? AppColors.primary
-                                                  : AppColors.warning,
-                                              m.isSigned
-                                                  ? AppColors.primaryContainer
-                                                  : AppColors.warningContainer,
-                                            ),
+                                          ],
                                           if (m.isExit)
                                             _chip(
                                               m.isDispatchWithDebt

@@ -1,66 +1,102 @@
 # AgroAlmacén Pro
 
-Aplicativo móvil Android **100% offline-first** desarrollado en **Flutter + SQLite** para la gestión de almacén (**Kardex**) de fertilizantes y agroquímicos en campo agrícola.
+Aplicativo móvil Android **100% offline-first** desarrollado en **Flutter + SQLite** para la gestión integral de almacén (**Kardex**) de fertilizantes y agroquímicos en campo agrícola.
+
+---
 
 ## Descargar APK (por versiones)
 
-Puedes descargar la última versión instalable (`.apk`) o versiones anteriores desde la sección de **Releases**:
+Descarga la última versión instalable (`.apk`) o versiones anteriores desde **GitHub Releases**:
 
 - 👉 **[Descargar última versión (Releases)](https://github.com/AbelDM/AgroAlmacen-Pro/releases)**
 
-### Instalación en Android
-1. Descarga el archivo `AgroAlmacen-Pro-vX.Y.Z.apk` en tu teléfono Android.
+Cada release incluye dos variantes firmadas y alineadas a 16 KB (compatibles con Android 8–16 / HyperOS):
+- **`AgroAlmacen-Pro-vX.Y.Z_arm64.apk`** *(Recomendado, más liviano ~25 MB — teléfonos Android modernos 64 bits)*.
+- **`AgroAlmacen-Pro-vX.Y.Z.apk`** *(Universal ARM — compatible con equipos de 32 y 64 bits)*.
+
+### Instalación y actualización en Android
+1. Descarga el archivo `.apk` en tu teléfono Android.
 2. Ábrelo desde tu gestor de archivos o navegador.
-3. Si Android lo solicita, habilita *"Instalar apps de orígenes desconocidos"* y confirma la instalación.
+3. Si es la primera vez, habilita *"Instalar apps de orígenes desconocidos"* y confirma.
+4. Al publicar una nueva versión, la app avisa automáticamente en el Inicio y **actualiza sobre la versión anterior sin perder ningún dato**.
 
 ---
 
-## Características principales
+## Control de Usuarios y Roles (3 niveles)
 
-- **Control de usuarios y roles (3 niveles):**
-  - **Super Admin** (`admin` / PIN inicial `1234`): acceso total a toda la aplicación, gestión de usuarios de todos los roles, catálogo, stock, eliminación de movimientos, maestros y respaldo/restauración.
-  - **Jefe de Almacén** (`jefe` / PIN inicial `1234`): gestiona stock y catálogo, consulta/genera reportes PDF y Excel, administra maestros, exporta respaldos y **crea/administra usuarios Ayudante(s) de Almacén**.
-  - **Ayudante de Almacén** (`ayudante` / PIN inicial `1234`): registra ingresos y salidas de productos, atiende entregas pendientes y consulta/genera reportes PDF y Excel.
-- **100% Offline-First (SQLite local):** funciona en campo sin depender de internet ni servidores externos.
-- **Lógica de doble unidad (presentación ↔ peso/volumen):**
-  - **Ingresos:** se registran por cantidad de presentaciones (`Sacos`, `Bolsas`, `Cajas`, `Bidones`) y se convierten automáticamente a la unidad base (`kg` o `L`).
-  - **Salidas:** se registran en peso o volumen total (`kg`, `g`, `L`, `mL`), convirtiendo gramos a kilos automáticamente (`g / 1000`).
-  - **Saldo:** cálculo dinámico e histórico por movimiento + equivalente aproximado en presentaciones.
-- **Control de Stock Insuficiente y Deudas de Almacén (Backorder):**
-  - Si una salida excede el stock físico disponible, despacha lo disponible (dejando el saldo en `0`) y registra el faltante en **Pendientes / Deudas** asociado a la guía, solicitante, cultivo y fundo.
-  - Al ingresar nueva mercadería de un producto con deuda, el sistema alerta automáticamente y permite saldar de forma **total o parcial**, generando el movimiento correspondiente en el Kardex.
-- **Catálogo precargado (30 productos):**
-  - 27 Fertilizantes (Azufertil, Urea, Nitratos, Sulfatos, Fosfatos, Kelkat, Micro Max, Ultraferro, etc.) y 3 Agroquímicos (`Vitaris`, `Nutrisorb`, `Zurich`).
-  - Alta y edición de productos con **foto desde cámara o galería** y stock mínimo de alerta.
-- **Maestros precargados y editables:**
-  - Solicitantes/Proveedores (`Ing. Mariela` → Cebolla, `Ing. Noni Nony` → Almácigo).
-  - Cultivos (`Cebolla`, `Almácigo`) y Fundos (`Fundo Cayma`, `Fundo Posada`).
-- **Reportes y Exportación real (PDF y Excel `.xlsx`):**
-  - Filtros por **Día**, **Semana actual**, **Semana anterior**, **Mes actual** o **Rango de fechas**, combinables por producto, categoría, cultivo, fundo y solicitante.
-  - Reportes de **Movimientos (Kardex)**, **Stock Actual** y **Deudas / Pendientes**, con vista previa en pantalla y botones para guardar/compartir en **PDF** (con fuentes locales embebidas para tildes y `ñ`) y **Excel `.xlsx`**.
-- **Copia de Seguridad Local:** exportación e importación atómica en `.json` para respaldar el Kardex en WhatsApp, Drive o correo.
+| Rol | Usuario inicial | PIN inicial | Permisos y flujo principal |
+| :--- | :---: | :---: | :--- |
+| **Super Admin** | `admin` | `1234` | Acceso total al sistema, catálogo, movimientos, todos los roles de usuarios, maestros, Google Drive y restauración de backups. *(Cuenta oculta para Jefe y Ayudantes).* |
+| **Jefe de Almacén** | `jefe` | `1234` | Registra por **única vez el Stock Inicial** por peso/volumen total, gestiona catálogo y maestros, crea y administra **Ayudantes de Almacén**, visualiza **Estadísticas semanales/mensuales**, revisa el **Control de Ediciones**, confirma **guías recibidas conformes** y genera reportes PDF/Excel. |
+| **Ayudante de Almacén** | `ayudante` | `1234` | Registra **Salidas** (botón prioritario) e **Ingresos**, edita movimientos para corregir errores (con auditoría), adjunta fotos de Guías/Facturas/Solicitudes, registra firmas (Proveedor y Empresa) y entrega al Jefe, usa la Calculadora de Pesaje, anota en Notas Generales, sincroniza con Google Drive y genera reportes PDF/Excel. |
+
+> *Cada usuario puede cambiar su propio PIN desde el menú de cuenta (`Mi cuenta → Cambiar mi PIN`).*
 
 ---
 
-## Compilación local
+## Características principales (v1.7.0)
+
+### 1. Kardex Inteligente con Doble Unidad y Hora Exacta
+- **Salidas (operación principal):** botón destacado `- SALIDA` primero. Permite despachar tanto en **presentaciones enteras** (`Sacos`, `Bolsas`, `Cajas`, `Bidones`) como en **peso/volumen** (`kg`, `g`, `L`, `mL`), sin requerir número de comprobante (despacho interno a fundos) y sin firma innecesaria.
+- **Ingresos:** registro en unidades de presentación con conversión automática a unidad base (`kg` o `L`), adjuntando **foto de Guía de Remisión, foto de Factura o ambas**.
+- **Hora exacta:** todos los ingresos, salidas, firmas y ediciones guardan fecha y hora exacta (`dd/MM/yyyy • HH:mm`).
+- **Relación automática Ingeniero → Cultivo → Fundo:**
+  - `Ing. Mariela` → **Cebolla** + **Fundo Posada**
+  - `Ing. Noni Nony` → **Almácigo** + **Fundo Cayma**
+  - Al seleccionar al ingeniero, el cultivo y fundo se completan automáticamente (configurable en *Ajustes → Solicitantes*).
+- **Edición de movimientos con recálculo y auditoría:** si ocurre un error en un ingreso o salida, se puede editar y el sistema recalcula el Kardex, el stock y cualquier deuda vinculada, registrando automáticamente **fecha, hora, usuario y detalle del cambio** para control del Jefe.
+
+### 2. Búsqueda sin importar tildes
+- En todo el sistema (Catálogo, Kardex, selector de productos, Calculadora de Pesaje, Stock Inicial, Guías y Notas Generales), escribir sin tildes (ej. `acido borico`, `fosfato monopotasico`, `almacigo`) encuentra exactamente `Ácido bórico`, `Fosfato Monopotásico`, `Almácigo`, etc.
+
+### 3. Control de Stock Insuficiente y Deudas de Almacén (Backorder)
+- Si una salida excede el stock físico disponible, el sistema despacha lo disponible (dejando el saldo en `0`) y crea automáticamente una **Deuda / Pendiente de entrega** vinculada al solicitante, cultivo y fundo.
+- Cuando ingresa nueva mercadería de un producto con deuda, alerta automáticamente y permite saldar de forma **parcial o total**, generando el movimiento en el Kardex y actualizando el estado de la salida.
+
+### 4. Control de Guías, Firmas y Notificaciones
+- **Flujo de 3 pasos en Ingresos:** `1. Firma para el proveedor` → `2. Firma para la empresa` → `3. Entrega / Recepción conforme por el Jefe de Almacén`, guardando quién firmó y la hora exacta.
+- **Vista simplificada para el Jefe de Almacén:** ve el estado de las firmas del ayudante en modo lectura y cuenta con un botón directo para confirmar **«Recibido conforme (Jefe)»**.
+- **Centro de Notificaciones:** avisa paso por paso cuántos ingresos tienen firmas/entregas incompletas (ej. *«Falta 1 de 3: Entrega firmada al Jefe»*), salidas por despachar, deudas activas y stock bajo.
+
+### 5. Panel de Estadísticas y Control para el Jefe de Almacén
+- **Estadísticas semanales y mensuales** (`Esta Semana`, `Semana Anterior`, `Este Mes`, `Mes Anterior`):
+  - Totales de salidas e ingresos en `kg` y `L` y cantidad de productos movidos.
+  - Ranking de **productos que más salieron** y **productos que más ingresaron** (con desglose en envases).
+  - Consumo agrupado por **Fundo / Destino** y por **Cultivo**.
+- **Control de Ediciones:** bitácora completa de todas las correcciones realizadas sobre ingresos o salidas con fecha, hora, responsable y campos modificados.
+
+### 6. Catálogo con Múltiples Fotos, Calculadora Manual y Notas Generales
+- **Catálogo precargado (30 productos):** 27 Fertilizantes y 3 Agroquímicos (`Vitaris`, `Nutrisorb`, `Zurich`).
+- **Múltiples fotos por producto:** permite guardar varias fotos por producto (útil cuando distintos proveedores entregan sacos/bolsas con diferente diseño), ampliables con zoom y desplazamiento en galería.
+- **Calculadora de Pesaje (entrada manual):** calcula envases completos, peso suelto, conversión a gramos/mL y tara de balde, o acumula múltiples pesajes en balanza para pasarlos directo a una Salida.
+- **Notas Generales:** libreta libre para anotar novedades, recordatorios o incidencias del almacén, guardadas automáticamente con fecha, hora exacta y autor.
+
+### 7. Reportes PDF / Excel (`.xlsx`) y Google Drive Auto-Sync
+- **Reportes exportables:** **Kardex de Movimientos**, **Stock Actual** (incluye **quién elaboró el reporte** en vista previa, PDF y Excel) y **Deudas / Pendientes**, con filtros combinables por día, semana, mes, rango de fechas, producto, categoría, cultivo, fundo y solicitante.
+- **Google Drive Auto-Sync:** vincula una sola vez tu archivo en Google Drive y configura la sincronización automática periódica (`Cada 15 min`, `30 min`, `1 hora`, `2 horas`, `6 horas` o `Solo manual`), incluyendo fotos, notas e historial de ediciones, además de subir reportes PDF/Excel directamente a Drive.
+
+---
+
+## Compilación local y pruebas
 
 ```bash
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 ```
 
 El APK compilado se genera en `build/app/outputs/flutter-apk/app-release.apk`.
 
 ## Publicar nuevas versiones (Releases automáticos)
 
-El repositorio incluye un flujo de GitHub Actions (`.github/workflows/release-apk.yml`). Para generar una nueva versión descargable:
+El repositorio incluye un flujo de GitHub Actions (`.github/workflows/release-apk.yml`) que corre `flutter analyze`, `flutter test`, compila los APKs firmados (universal + `arm64`), verifica alineación de 16 KB y firma v1/v2/v3, y publica el Release automáticamente al subir una etiqueta `v*`:
 
-1. Actualiza `version:` en `pubspec.yaml` (ej. `1.1.0+2`).
-2. Crea y sube una etiqueta con prefijo `v`:
+1. Actualiza `version:` en `pubspec.yaml` (ej. `1.7.0+11`), `UpdateService.fallbackVersion` y `MainActivity.kt`.
+2. Crea y sube la etiqueta:
    ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
+   git tag v1.7.0
+   git push origin main
+   git push origin v1.7.0
    ```
-3. GitHub Actions ejecutará las pruebas, compilará el APK de release y creará automáticamente el Release con `AgroAlmacen-Pro-v1.1.0.apk` listo para descargar.
+3. GitHub Actions publicará el Release con ambos APKs listos para descargar e instalar sobre versiones previas sin perder datos.

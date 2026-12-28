@@ -70,10 +70,15 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     String role = existing?.role ?? 'Solicitante';
     String? defaultCrop = existing?.defaultCrop;
+    String? defaultLocation = existing?.defaultLocation;
 
     final cropNames = _crops.map((c) => c.name).toList();
     if (defaultCrop != null && !cropNames.contains(defaultCrop)) {
       defaultCrop = null;
+    }
+    final locationNames = _locations.map((l) => l.name).toList();
+    if (defaultLocation != null && !locationNames.contains(defaultLocation)) {
+      defaultLocation = null;
     }
 
     final saved = await showDialog<bool>(
@@ -81,42 +86,56 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           title: Text(existing == null ? 'Nuevo Solicitante / Proveedor' : 'Editar Registro'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Nombre completo *',
-                  hintText: 'Ej: Ing. Mariela, AgroInsumos SAC',
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: role,
-                decoration: const InputDecoration(labelText: 'Tipo'),
-                items: const [
-                  DropdownMenuItem(value: 'Solicitante', child: Text('Solicitante (Ingeniero)')),
-                  DropdownMenuItem(value: 'Proveedor', child: Text('Proveedor')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setLocal(() => role = v);
-                },
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String?>(
-                initialValue: defaultCrop,
-                decoration: const InputDecoration(labelText: 'Cultivo habitual (opcional)'),
-                items: [
-                  const DropdownMenuItem<String?>(value: null, child: Text('Ninguno')),
-                  ...cropNames.map(
-                    (c) => DropdownMenuItem<String?>(value: c, child: Text(c)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Nombre completo *',
+                    hintText: 'Ej: Ing. Mariela, AgroInsumos SAC',
                   ),
-                ],
-                onChanged: (v) => setLocal(() => defaultCrop = v),
-              ),
-            ],
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: role,
+                  decoration: const InputDecoration(labelText: 'Tipo'),
+                  items: const [
+                    DropdownMenuItem(value: 'Solicitante', child: Text('Solicitante (Ingeniero)')),
+                    DropdownMenuItem(value: 'Proveedor', child: Text('Proveedor')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => role = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  initialValue: defaultCrop,
+                  decoration: const InputDecoration(labelText: 'Cultivo habitual (opcional)'),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('Ninguno')),
+                    ...cropNames.map(
+                      (c) => DropdownMenuItem<String?>(value: c, child: Text(c)),
+                    ),
+                  ],
+                  onChanged: (v) => setLocal(() => defaultCrop = v),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  initialValue: defaultLocation,
+                  decoration: const InputDecoration(labelText: 'Fundo habitual (opcional)'),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('Ninguno')),
+                    ...locationNames.map(
+                      (l) => DropdownMenuItem<String?>(value: l, child: Text(l)),
+                    ),
+                  ],
+                  onChanged: (v) => setLocal(() => defaultLocation = v),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -132,6 +151,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                     name: nameCtrl.text.trim(),
                     role: role,
                     defaultCrop: defaultCrop,
+                    defaultLocation: defaultLocation,
                   ),
                 );
                 if (ctx.mounted) Navigator.pop(ctx, true);
@@ -427,9 +447,14 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                     ),
                     title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text(
-                      p.defaultCrop != null
-                          ? '${p.role} • Cultivo: ${p.defaultCrop}'
-                          : p.role,
+                      [
+                        p.role,
+                        if (p.defaultCrop != null && p.defaultCrop!.isNotEmpty)
+                          'Cultivo: ${p.defaultCrop}',
+                        if (p.defaultLocation != null &&
+                            p.defaultLocation!.isNotEmpty)
+                          'Fundo: ${p.defaultLocation}',
+                      ].join(' • '),
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -952,7 +977,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.6.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con edición de ingresos/salidas y recálculo automático, múltiples fotos por producto (varias presentaciones), hora exacta en ingresos, salidas y firmas, centro de notificaciones de firmas pendientes, sincronización automática configurable en Google Drive, doble foto de Guía y Factura, calculadora de pesaje, deudas y reportes PDF / Excel.',
+                  'Versión 1.7.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con relación automática Ingeniero → Cultivo → Fundo, búsqueda sin importar tildes, reporte de stock con autor, libreta de notas generales con fecha y hora, auditoría de ediciones y estadísticas semanales/mensuales para el Jefe de Almacén, control simplificado de guías conformes, calculadora manual de pesaje, múltiples fotos por producto, deudas y reportes PDF / Excel.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),

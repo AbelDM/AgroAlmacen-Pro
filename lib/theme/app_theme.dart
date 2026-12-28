@@ -227,10 +227,67 @@ class Formatters {
 
   static String dateTimeDisplay(String isoDateTime) {
     try {
-      final dt = DateTime.parse(isoDateTime);
+      final dt = DateTime.parse(isoDateTime).toLocal();
       return DateFormat('dd/MM/yyyy HH:mm').format(dt);
     } catch (_) {
       return isoDateTime;
     }
+  }
+
+  /// Normaliza texto para búsquedas ignorando tildes/diacríticos y mayúsculas.
+  /// Ej: "Ácido bórico" -> "acido borico", "Almácigo" -> "almacigo".
+  static String normalizeSearch(String input) {
+    final lower = input.trim().toLowerCase();
+    if (lower.isEmpty) return '';
+    final buf = StringBuffer();
+    for (int i = 0; i < lower.length; i++) {
+      final ch = lower[i];
+      switch (ch) {
+        case 'á':
+        case 'à':
+        case 'ä':
+        case 'â':
+        case 'ã':
+          buf.write('a');
+          break;
+        case 'é':
+        case 'è':
+        case 'ë':
+        case 'ê':
+          buf.write('e');
+          break;
+        case 'í':
+        case 'ì':
+        case 'ï':
+        case 'î':
+          buf.write('i');
+          break;
+        case 'ó':
+        case 'ò':
+        case 'ö':
+        case 'ô':
+        case 'õ':
+          buf.write('o');
+          break;
+        case 'ú':
+        case 'ù':
+        case 'ü':
+        case 'û':
+          buf.write('u');
+          break;
+        case 'ñ':
+          buf.write('n');
+          break;
+        default:
+          buf.write(ch);
+      }
+    }
+    return buf.toString();
+  }
+
+  static bool matchesQuery(String source, String query) {
+    final q = normalizeSearch(query);
+    if (q.isEmpty) return true;
+    return normalizeSearch(source).contains(q);
   }
 }

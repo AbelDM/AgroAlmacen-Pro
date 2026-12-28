@@ -256,8 +256,8 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
         builder: (ctx, setLocal) {
           final filtered = _products.where((p) {
             if (query.trim().isEmpty) return true;
-            return p.name.toLowerCase().contains(query.trim().toLowerCase()) ||
-                p.category.toLowerCase().contains(query.trim().toLowerCase());
+            return Formatters.matchesQuery(p.name, query) ||
+                Formatters.matchesQuery(p.category, query);
           }).toList();
 
           return SizedBox(
@@ -1153,18 +1153,25 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                   Autocomplete<Partner>(
                     displayStringForOption: (p) => p.name,
                     optionsBuilder: (textEditingValue) {
-                      final q = textEditingValue.text.trim().toLowerCase();
+                      final q = textEditingValue.text.trim();
                       if (q.isEmpty) return _partners;
                       return _partners.where(
-                        (p) => p.name.toLowerCase().contains(q),
+                        (p) => Formatters.matchesQuery(p.name, q),
                       );
                     },
                     onSelected: (partner) {
-                      _partnerCtrl.text = partner.name;
-                      if (partner.defaultCrop != null &&
-                          _crops.any((c) => c.name == partner.defaultCrop)) {
-                        setState(() => _selectedCrop = partner.defaultCrop!);
-                      }
+                      setState(() {
+                        _partnerCtrl.text = partner.name;
+                        if (partner.defaultCrop != null &&
+                            _crops.any((c) => c.name == partner.defaultCrop)) {
+                          _selectedCrop = partner.defaultCrop!;
+                        }
+                        if (partner.defaultLocation != null &&
+                            _locations
+                                .any((l) => l.name == partner.defaultLocation)) {
+                          _selectedLocation = partner.defaultLocation!;
+                        }
+                      });
                     },
                     fieldViewBuilder: (ctx, textCtrl, focusNode, onFieldSubmitted) {
                       if (textCtrl.text != _partnerCtrl.text &&
@@ -1200,6 +1207,17 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                       spacing: 8,
                       runSpacing: 4,
                       children: _partners.take(6).map((partner) {
+                        final linkedParts = <String>[
+                          if (partner.defaultCrop != null &&
+                              partner.defaultCrop!.isNotEmpty)
+                            partner.defaultCrop!,
+                          if (partner.defaultLocation != null &&
+                              partner.defaultLocation!.isNotEmpty)
+                            partner.defaultLocation!,
+                        ];
+                        final chipLabel = linkedParts.isEmpty
+                            ? partner.name
+                            : '${partner.name} (${linkedParts.join(' · ')})';
                         return ActionChip(
                           avatar: Icon(
                             partner.role == 'Proveedor'
@@ -1208,13 +1226,21 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                             size: 16,
                             color: AppColors.primary,
                           ),
-                          label: Text(partner.name),
+                          label: Text(
+                            chipLabel,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
                           onPressed: () {
                             setState(() {
                               _partnerCtrl.text = partner.name;
                               if (partner.defaultCrop != null &&
                                   _crops.any((c) => c.name == partner.defaultCrop)) {
                                 _selectedCrop = partner.defaultCrop!;
+                              }
+                              if (partner.defaultLocation != null &&
+                                  _locations.any(
+                                      (l) => l.name == partner.defaultLocation)) {
+                                _selectedLocation = partner.defaultLocation!;
                               }
                             });
                           },
@@ -1632,25 +1658,6 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                                   ],
                                 );
                               },
-                            ),
-                          ] else ...[
-                            SwitchListTile.adaptive(
-                              contentPadding: EdgeInsets.zero,
-                              value: _isSigned,
-                              onChanged: (v) => setState(() => _isSigned = v),
-                              title: const Text(
-                                'Solicitud firmada',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              subtitle: Text(
-                                _isSigned
-                                    ? 'Quedará registrada como FIRMADA.'
-                                    : 'Quedará pendiente de firma (podrá firmarla luego en Control de Guías).',
-                                style: const TextStyle(fontSize: 12),
-                              ),
                             ),
                           ],
                           if (!_isEntry && !isShortage)

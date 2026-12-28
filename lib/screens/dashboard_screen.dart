@@ -10,8 +10,10 @@ import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/product_avatar.dart';
+import 'general_notes_screen.dart';
 import 'guides_control_screen.dart';
 import 'initial_stock_screen.dart';
+import 'manager_stats_screen.dart';
 import 'movement_form_screen.dart';
 import 'product_detail_screen.dart';
 import 'weight_calculator_screen.dart';
@@ -168,6 +170,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
     widget.onDataChanged();
   }
 
+  Future<void> _openGeneralNotes() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const GeneralNotesScreen()),
+    );
+    await _load();
+    widget.onDataChanged();
+  }
+
+  Future<void> _openManagerStats() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ManagerStatsScreen()),
+    );
+    await _load();
+    widget.onDataChanged();
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
@@ -293,7 +313,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 12),
           ],
 
-          // Acceso directo de Stock Inicial único (Jefe de Almacén y Super Admin)
+          // Acceso directo de Stock Inicial único y Estadísticas/Control (Jefe de Almacén y Super Admin)
           if (canSetInitial) ...[
             SizedBox(
               width: double.infinity,
@@ -302,7 +322,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   backgroundColor: _pendingInitialStockCount > 0
                       ? AppColors.primary
                       : AppColors.secondary,
-                  minimumSize: const Size(0, 52),
+                  minimumSize: const Size(0, 50),
                 ),
                 onPressed: _openInitialStock,
                 icon: const Icon(Icons.scale_rounded, size: 22),
@@ -310,6 +330,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _pendingInitialStockCount > 0
                       ? 'Cargar Stock Inicial (única vez) • $_pendingInitialStockCount pend.'
                       : 'Stock Inicial Completado (Ver inventario)',
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  backgroundColor: AppColors.infoContainer,
+                  foregroundColor: AppColors.info,
+                ),
+                onPressed: _openManagerStats,
+                icon: const Icon(Icons.analytics_outlined, size: 22),
+                label: const Text(
+                  'Estadísticas (Semana/Mes) y Control de Ediciones',
+                  style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
             ),
@@ -358,7 +395,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 10),
           ],
 
-          // Herramientas operativas rápidas: Calculadora de Pesaje + Control de Guías + Google Drive
+          // Herramientas operativas rápidas: Calculadora de Pesaje + Control de Guías + Notas + Drive
           Row(
             children: [
               Expanded(
@@ -402,43 +439,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          if (widget.onOpenDriveSync != null) ...[
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 42),
-                  backgroundColor: Colors.white,
-                  foregroundColor: _driveStatus.lastAutoSyncError != null
-                      ? AppColors.warning
-                      : (_driveStatus.isAutoSyncActive
-                          ? AppColors.primary
-                          : AppColors.info),
-                ),
-                onPressed: widget.onOpenDriveSync,
-                icon: Icon(
-                  _driveStatus.lastAutoSyncError != null
-                      ? Icons.cloud_off_rounded
-                      : (_driveStatus.isAutoSyncActive
-                          ? Icons.cloud_done_rounded
-                          : Icons.add_to_drive_rounded),
-                  size: 20,
-                ),
-                label: Text(
-                  _driveStatus.lastAutoSyncError != null
-                      ? 'Google Drive • Revisar vínculo'
-                      : (_driveStatus.isAutoSyncActive
-                          ? 'Google Drive • Auto (${_driveStatus.intervalLabel})'
-                          : (_driveStatus.isLinked
-                              ? 'Google Drive • Solo manual'
-                              : 'Sincronizar con Google Drive (1ra vez)')),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 42),
+                    backgroundColor: Colors.white,
+                    foregroundColor: AppColors.warning,
+                  ),
+                  onPressed: _openGeneralNotes,
+                  icon: const Icon(Icons.sticky_note_2_outlined, size: 19),
+                  label: const Text(
+                    'Notas Generales',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
-            ),
-          ],
+              if (widget.onOpenDriveSync != null) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 42),
+                      backgroundColor: Colors.white,
+                      foregroundColor: _driveStatus.lastAutoSyncError != null
+                          ? AppColors.warning
+                          : (_driveStatus.isAutoSyncActive
+                              ? AppColors.primary
+                              : AppColors.info),
+                    ),
+                    onPressed: widget.onOpenDriveSync,
+                    icon: Icon(
+                      _driveStatus.lastAutoSyncError != null
+                          ? Icons.cloud_off_rounded
+                          : (_driveStatus.isAutoSyncActive
+                              ? Icons.cloud_done_rounded
+                              : Icons.add_to_drive_rounded),
+                      size: 19,
+                    ),
+                    label: Text(
+                      _driveStatus.lastAutoSyncError != null
+                          ? 'Drive • Revisar'
+                          : (_driveStatus.isAutoSyncActive
+                              ? 'Drive (${_driveStatus.intervalLabel})'
+                              : 'Google Drive'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
           const SizedBox(height: 12),
 
           // Buscador rápido de productos

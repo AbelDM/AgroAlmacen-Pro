@@ -8,6 +8,7 @@ import '../models/debt.dart';
 import '../models/master_models.dart';
 import '../models/movement.dart';
 import '../models/product.dart';
+import '../services/auth_service.dart';
 import '../services/drive_sync_service.dart';
 import '../services/report_service.dart';
 import '../theme/app_theme.dart';
@@ -229,6 +230,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return parts.isEmpty ? 'Sin filtros adicionales' : parts.join(' | ');
   }
 
+  String? get _currentAuthorLabel {
+    final user = AuthService.instance.currentUser;
+    if (user == null) return null;
+    return '${user.fullName} (${user.role.label})';
+  }
+
   Future<void> _exportPdf({
     required bool shareDirectly,
     bool saveToDrive = false,
@@ -254,6 +261,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           bytes = await ReportService.buildStockPdf(
             products: _stockProducts,
             filtersSummary: _filtersSummary,
+            generatedBy: _currentAuthorLabel,
           );
           fileName = 'Stock_Actual_AgroAlmacen_$stamp.pdf';
           title = 'Reporte Stock Actual AgroAlmacén Pro';
@@ -322,7 +330,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
           subject = 'Excel Kardex - AgroAlmacén Pro';
           break;
         case ReportType.stock:
-          bytes = ReportService.buildStockExcel(products: _stockProducts);
+          bytes = ReportService.buildStockExcel(
+            products: _stockProducts,
+            generatedBy: _currentAuthorLabel,
+          );
           fileName = 'Stock_Actual_AgroAlmacen_$stamp.xlsx';
           subject = 'Excel Stock Actual - AgroAlmacén Pro';
           break;
@@ -838,44 +849,92 @@ class _ReportsScreenState extends State<ReportsScreen> {
         if (_stockProducts.isEmpty) {
           return _emptyPreview('Sin productos para mostrar.');
         }
-        return Card(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              columnSpacing: 16,
-              headingRowColor: WidgetStateProperty.all(AppColors.primaryContainer),
-              columns: const [
-                DataColumn(label: Text('Producto')),
-                DataColumn(label: Text('Presentación')),
-                DataColumn(label: Text('Stock Físico')),
-                DataColumn(label: Text('Equiv. Unid.')),
-                DataColumn(label: Text('Deuda')),
-              ],
-              rows: _stockProducts.map((p) {
-                return DataRow(cells: [
-                  DataCell(Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600))),
-                  DataCell(Text(p.presentationSummary)),
-                  DataCell(Text(
-                    Formatters.qtyWithUnit(p.currentStock, p.baseUnit),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: p.currentStock > 0 ? AppColors.primary : AppColors.textSecondary,
+        final author = _currentAuthorLabel;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (author != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryContainer.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.badge_outlined,
+                      size: 16,
+                      color: AppColors.primary,
                     ),
-                  )),
-                  DataCell(Text(p.stockBreakdownLabel)),
-                  DataCell(Text(
-                    p.hasDebt
-                        ? Formatters.qtyWithUnit(p.activeDebtQty, p.baseUnit)
-                        : '-',
-                    style: TextStyle(
-                      color: p.hasDebt ? AppColors.danger : AppColors.textSecondary,
-                      fontWeight: p.hasDebt ? FontWeight.w700 : FontWeight.normal,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Elaborado por: $author',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
+                      ),
                     ),
-                  )),
-                ]);
-              }).toList(),
+                  ],
+                ),
+              ),
+            Card(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 16,
+                  headingRowColor:
+                      WidgetStateProperty.all(AppColors.primaryContainer),
+                  columns: const [
+                    DataColumn(label: Text('Producto')),
+                    DataColumn(label: Text('Presentación')),
+                    DataColumn(label: Text('Stock Físico')),
+                    DataColumn(label: Text('Equiv. Unid.')),
+                    DataColumn(label: Text('Deuda')),
+                  ],
+                  rows: _stockProducts.map((p) {
+                    return DataRow(cells: [
+                      DataCell(Text(p.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600))),
+                      DataCell(Text(p.presentationSummary)),
+                      DataCell(Text(
+                        Formatters.qtyWithUnit(p.currentStock, p.baseUnit),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: p.currentStock > 0
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                        ),
+                      )),
+                      DataCell(Text(p.stockBreakdownLabel)),
+                      DataCell(Text(
+                        p.hasDebt
+                            ? Formatters.qtyWithUnit(
+                                p.activeDebtQty, p.baseUnit)
+                            : '-',
+                        style: TextStyle(
+                          color: p.hasDebt
+                              ? AppColors.danger
+                              : AppColors.textSecondary,
+                          fontWeight: p.hasDebt
+                              ? FontWeight.w700
+                              : FontWeight.normal,
+                        ),
+                      )),
+                    ]);
+                  }).toList(),
+                ),
+              ),
             ),
-          ),
+          ],
         );
 
       case ReportType.debts:

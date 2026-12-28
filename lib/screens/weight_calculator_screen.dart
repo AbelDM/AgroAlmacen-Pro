@@ -134,9 +134,8 @@ class _WeightCalculatorScreenState extends State<WeightCalculatorScreen> {
         builder: (ctx, setLocal) {
           final filtered = _products.where((p) {
             if (query.trim().isEmpty) return true;
-            final q = query.trim().toLowerCase();
-            return p.name.toLowerCase().contains(q) ||
-                p.category.toLowerCase().contains(q);
+            return Formatters.matchesQuery(p.name, query) ||
+                Formatters.matchesQuery(p.category, query);
           }).toList();
 
           return SizedBox(
@@ -517,35 +516,6 @@ class _WeightCalculatorScreenState extends State<WeightCalculatorScreen> {
                                 ),
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 10),
-                          // Atajos rápidos según presentación del producto
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              0.25,
-                              0.5,
-                              1.0,
-                              2.0,
-                              5.0,
-                            ].map((mult) {
-                              final qty = UnitConverter.roundQty(
-                                prod.unitWeightInBase * mult,
-                              );
-                              final label = mult < 1
-                                  ? '${(mult * 100).round()}% (${Formatters.qtyWithUnit(qty, prod.baseUnit)})'
-                                  : '${mult.toInt()} ${prod.presentation.toLowerCase()}${mult > 1 ? 's' : ''} (${Formatters.qtyWithUnit(qty, prod.baseUnit)})';
-                              return ActionChip(
-                                label: Text(label, style: const TextStyle(fontSize: 12)),
-                                onPressed: () {
-                                  setState(() {
-                                    _inputUnit = prod.baseUnit;
-                                    _targetQtyCtrl.text = Formatters.number(qty);
-                                  });
-                                },
-                              );
-                            }).toList(),
                           ),
                           const SizedBox(height: 14),
                           Row(

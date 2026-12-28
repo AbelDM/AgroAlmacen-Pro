@@ -47,6 +47,13 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     return u != null && (u.role.isWarehouseManager || u.role.isSuperAdmin);
   }
 
+  /// True exclusivamente para el Jefe de Almacén (quien solo valida recepción
+  /// conforme y no firma los pasos del ayudante).
+  bool get _isManagerOnly {
+    final u = AuthService.instance.currentUser;
+    return u != null && u.role.isWarehouseManager;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -184,7 +191,7 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
   }
 
   Future<void> _toggleSignature(KardexMovement m) async {
-    if (m.id == null) return;
+    if (m.id == null || _isManagerOnly) return;
     final nextSigned = !m.isSigned;
     await DatabaseHelper.instance.updateMovementSignature(
       movementId: m.id!,
@@ -201,24 +208,11 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
             ? 'Firma 1 (Proveedor) registrada'
             : 'Firma 1 (Proveedor) quitada',
       );
-    } else {
-      final ref = m.hasVoucherNumber ? 'Guía ${m.voucherNumber}' : m.productName;
-      final who = _actorLabel != null ? ' por $_actorLabel' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: nextSigned ? AppColors.primary : AppColors.warning,
-          content: Text(
-            nextSigned
-                ? '$ref marcada como FIRMADA$who.'
-                : '$ref marcada como SIN FIRMAR.',
-          ),
-        ),
-      );
     }
   }
 
   Future<void> _toggleCompanySignature(KardexMovement m) async {
-    if (m.id == null || !m.isSupplierEntry) return;
+    if (m.id == null || !m.isSupplierEntry || _isManagerOnly) return;
     final nextSigned = !m.companySigned;
     await DatabaseHelper.instance.updateMovementCompanySignature(
       movementId: m.id!,
@@ -238,6 +232,40 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
   Future<void> _toggleBossDelivery(KardexMovement m) async {
     if (m.id == null || !m.isSupplierEntry) return;
     final nextDelivered = !m.deliveredToBoss;
+    if (_isManagerOnly &&
+        nextDelivered &&
+        (!m.isSigned || !m.companySigned)) {
+      final missing = <String>[
+        if (!m.isSigned) 'Firma para el proveedor',
+        if (!m.companySigned) 'Firma para la empresa',
+      ].join(' y ');
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(
+            Icons.warning_amber_rounded,
+            color: AppColors.warning,
+            size: 38,
+          ),
+          title: const Text('Faltan firmas del Ayudante'),
+          content: Text(
+            'Esta guía aún tiene pendiente: $missing.\n\n¿Desea marcarla de todas formas como recibida conforme por el Jefe de Almacén?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Confirmar recibido'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true) return;
+    }
+
     await DatabaseHelper.instance.updateMovementBossDelivery(
       movementId: m.id!,
       deliveredToBoss: nextDelivered,
@@ -249,9 +277,9 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
       m.id!,
       actionText: nextDelivered
           ? (_isBossRole
-              ? 'Recibido confirmado por Jefe'
+              ? 'Recibido conforme confirmado por Jefe'
               : 'Entregado firmado al Jefe')
-          : 'Entrega al Jefe desmarcada',
+          : 'Recepción conforme desmarcada',
     );
   }
 
@@ -834,23 +862,11 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
                 ),
               ],
             ] else ...[
-              // Insignias de estado para Salidas (Firma + hora + Despacho/Deuda + Foto)
+              // Insignias de estado para Salidas (Despacho/Deuda + Foto; sin firma)
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  _statusBadge(
-                    label: m.isSigned
-                        ? 'Firmada ✓${m.signedBy != null ? ' (${m.signedBy})' : ''}${m.signedAt != null ? ' • ${Formatters.dateTimeDisplay(m.signedAt!)}' : ''}'
-                        : 'Sin firmar',
-                    color: m.isSigned ? AppColors.primary : AppColors.warning,
-                    bgColor: m.isSigned
-                        ? AppColors.primaryContainer
-                        : AppColors.warningContainer,
-                    icon: m.isSigned
-                        ? Icons.draw_rounded
-                        : Icons.pending_outlined,
-                  ),
                   _statusBadge(
                     label: m.isDispatchWithDebt
                         ? 'Con deuda (${Formatters.qtyWithUnit(m.linkedDebtRemainingQty > 0 ? m.linkedDebtRemainingQty : m.shortageQty, m.productBaseUnit)})'
@@ -888,77 +904,86 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
               runSpacing: 6,
               children: [
                 if (isEntry) ...[
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor:
-                          m.isSigned ? AppColors.primary : AppColors.warning,
-                      visualDensity: VisualDensity.compact,
+                  if (_isManagerOnly)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: m.deliveredToBoss
+                            ? AppColors.primary
+                            : AppColors.info,
+                        minimumSize: const Size(0, 38),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => _toggleBossDelivery(m),
+                      icon: Icon(
+                        m.deliveredToBoss
+                            ? Icons.verified_rounded
+                            : Icons.assignment_turned_in_outlined,
+                        size: 17,
+                      ),
+                      label: Text(
+                        m.deliveredToBoss
+                            ? 'Recibido conforme ✓'
+                            : 'Confirmar recibido conforme (Jefe)',
+                      ),
+                    )
+                  else ...[
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor:
+                            m.isSigned ? AppColors.primary : AppColors.warning,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => _toggleSignature(m),
+                      icon: Icon(
+                        m.isSigned
+                            ? Icons.check_circle_rounded
+                            : Icons.draw_rounded,
+                        size: 16,
+                      ),
+                      label: Text(m.isSigned ? '1. Prov. ✓' : '1. Firmar Prov.'),
                     ),
-                    onPressed: () => _toggleSignature(m),
-                    icon: Icon(
-                      m.isSigned
-                          ? Icons.check_circle_rounded
-                          : Icons.draw_rounded,
-                      size: 16,
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: m.companySigned
+                            ? AppColors.primary
+                            : AppColors.warning,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => _toggleCompanySignature(m),
+                      icon: Icon(
+                        m.companySigned
+                            ? Icons.verified_rounded
+                            : Icons.business_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        m.companySigned ? '2. Empresa ✓' : '2. Firmar Empresa',
+                      ),
                     ),
-                    label: Text(m.isSigned ? '1. Prov. ✓' : '1. Firmar Prov.'),
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: m.companySigned
-                          ? AppColors.primary
-                          : AppColors.warning,
-                      visualDensity: VisualDensity.compact,
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: m.deliveredToBoss
+                            ? AppColors.info
+                            : AppColors.textPrimary,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => _toggleBossDelivery(m),
+                      icon: Icon(
+                        m.deliveredToBoss
+                            ? Icons.assignment_turned_in_rounded
+                            : Icons.send_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        m.deliveredToBoss
+                            ? '3. Jefe ✓'
+                            : (_isBossRole
+                                ? '3. Recibido (Jefe)'
+                                : '3. Entregar al Jefe'),
+                      ),
                     ),
-                    onPressed: () => _toggleCompanySignature(m),
-                    icon: Icon(
-                      m.companySigned
-                          ? Icons.verified_rounded
-                          : Icons.business_outlined,
-                      size: 16,
-                    ),
-                    label: Text(
-                      m.companySigned ? '2. Empresa ✓' : '2. Firmar Empresa',
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: m.deliveredToBoss
-                          ? AppColors.info
-                          : AppColors.textPrimary,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => _toggleBossDelivery(m),
-                    icon: Icon(
-                      m.deliveredToBoss
-                          ? Icons.assignment_turned_in_rounded
-                          : Icons.send_outlined,
-                      size: 16,
-                    ),
-                    label: Text(
-                      m.deliveredToBoss
-                          ? '3. Jefe ✓'
-                          : (_isBossRole
-                              ? '3. Recibido (Jefe)'
-                              : '3. Entregar al Jefe'),
-                    ),
-                  ),
+                  ],
                 ] else ...[
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor:
-                          m.isSigned ? AppColors.primary : AppColors.warning,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => _toggleSignature(m),
-                    icon: Icon(
-                      m.isSigned
-                          ? Icons.check_circle_rounded
-                          : Icons.draw_rounded,
-                      size: 16,
-                    ),
-                    label: Text(m.isSigned ? 'Firmada' : 'Marcar firmada'),
-                  ),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: m.isDispatchWithDebt
@@ -1037,6 +1062,7 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
   }
 
   Widget _buildEntryWorkflowBox(KardexMovement m) {
+    final readOnlySteps12 = _isManagerOnly;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(10),
@@ -1055,31 +1081,43 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _workflowStepRow(
-            stepTitle: '1. Firma para el proveedor',
+            stepTitle: readOnlySteps12
+                ? '1. Firma proveedor (Ayudante)'
+                : '1. Firma para el proveedor',
             done: m.isSigned,
             actor: m.signedBy,
             atIso: m.signedAt,
-            pendingHint: 'Pendiente de firma al recibir',
+            pendingHint: readOnlySteps12
+                ? 'Pendiente de firma por el ayudante'
+                : 'Pendiente de firma al recibir',
             doneColor: AppColors.primary,
-            onTap: () => _toggleSignature(m),
+            onTap: readOnlySteps12 ? null : () => _toggleSignature(m),
           ),
           const Divider(height: 10),
           _workflowStepRow(
-            stepTitle: '2. Firma para la empresa',
+            stepTitle: readOnlySteps12
+                ? '2. Firma empresa (Ayudante)'
+                : '2. Firma para la empresa',
             done: m.companySigned,
             actor: m.companySignedBy,
             atIso: m.companySignedAt,
-            pendingHint: 'Pendiente de firma interna',
+            pendingHint: readOnlySteps12
+                ? 'Pendiente de firma interna por el ayudante'
+                : 'Pendiente de firma interna',
             doneColor: AppColors.primary,
-            onTap: () => _toggleCompanySignature(m),
+            onTap: readOnlySteps12 ? null : () => _toggleCompanySignature(m),
           ),
           const Divider(height: 10),
           _workflowStepRow(
-            stepTitle: '3. Entregado firmado al Jefe de Almacén',
+            stepTitle: readOnlySteps12
+                ? '3. Guía recibida conforme por el Jefe'
+                : '3. Entregado firmado al Jefe de Almacén',
             done: m.deliveredToBoss,
             actor: m.deliveredToBossBy,
             atIso: m.deliveredToBossAt,
-            pendingHint: 'Pendiente de entregar firmado al Jefe',
+            pendingHint: readOnlySteps12
+                ? 'Toque aquí para confirmar recibido conforme'
+                : 'Pendiente de entregar firmado al Jefe',
             doneColor: AppColors.info,
             onTap: () => _toggleBossDelivery(m),
           ),
@@ -1095,7 +1133,7 @@ class _GuidesControlScreenState extends State<GuidesControlScreen> {
     required String? atIso,
     required String pendingHint,
     required Color doneColor,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     final detail = done
         ? '${actor ?? 'Registrado'}${atIso != null && atIso.isNotEmpty ? ' • ${Formatters.dateTimeDisplay(atIso)}' : ''}'
