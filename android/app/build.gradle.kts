@@ -31,7 +31,7 @@ android {
         versionName = flutter.versionName
 
         val requestedAbis = (project.findProperty("targetAbis") as String?)
-            ?.split(",")
+            ?.split(Regex("[,;|]"))
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
         if (!requestedAbis.isNullOrEmpty()) {
