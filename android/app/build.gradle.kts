@@ -29,6 +29,22 @@ android {
         targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        val requestedAbis = (project.findProperty("targetAbis") as String?)
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+        if (!requestedAbis.isNullOrEmpty()) {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(requestedAbis)
+            }
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     signingConfigs {
@@ -61,6 +77,9 @@ android {
             }
             isMinifyEnabled = false
             isShrinkResources = false
+            vcsInfo {
+                include = false
+            }
         }
     }
 

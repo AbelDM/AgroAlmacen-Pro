@@ -1,7 +1,7 @@
 name: agro_almacen_pro
 description: "AgroAlmacén Pro - Gestión de almacén (Kardex) de fertilizantes y agroquímicos offline-first."
 publish_to: 'none'
-version: 1.9.0+13
+version: 1.9.1+14
 
 environment:
   sdk: ^3.14.0
