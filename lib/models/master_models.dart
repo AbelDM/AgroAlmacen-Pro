@@ -165,40 +165,70 @@ class ReportFilters {
   });
 }
 
-/// Anotación libre general del almacén con fecha, hora y autor.
+/// Anotación libre general del almacén con fecha, hora, autor y estado realizado.
 class WarehouseNote {
   final int? id;
   final String? title;
   final String content;
+  final int? createdByUserId;
   final String? createdByUser;
   final String createdAt;
   final String? updatedAt;
+  final bool isCompleted;
+  final String? completedAt;
+  final String? completedBy;
 
   const WarehouseNote({
     this.id,
     this.title,
     required this.content,
+    this.createdByUserId,
     this.createdByUser,
     required this.createdAt,
     this.updatedAt,
+    this.isCompleted = false,
+    this.completedAt,
+    this.completedBy,
   });
+
+  /// Solo el usuario que creó la nota puede editarla o eliminarla.
+  bool canEditBy({int? userId, String? userLabel}) {
+    if (createdByUserId != null) {
+      return userId != null && userId == createdByUserId;
+    }
+    if (createdByUser == null || createdByUser!.trim().isEmpty) {
+      return false;
+    }
+    if (userLabel == null || userLabel.trim().isEmpty) {
+      return false;
+    }
+    return createdByUser!.trim().toLowerCase() == userLabel.trim().toLowerCase();
+  }
 
   Map<String, Object?> toMap() => {
         if (id != null) 'id': id,
         'title': title,
         'content': content,
+        'created_by_user_id': createdByUserId,
         'created_by_user': createdByUser,
         'created_at': createdAt,
         'updated_at': updatedAt,
+        'is_completed': isCompleted ? 1 : 0,
+        'completed_at': completedAt,
+        'completed_by': completedBy,
       };
 
   factory WarehouseNote.fromMap(Map<String, Object?> map) => WarehouseNote(
         id: map['id'] as int?,
         title: map['title'] as String?,
         content: map['content'] as String,
+        createdByUserId: (map['created_by_user_id'] as num?)?.toInt(),
         createdByUser: map['created_by_user'] as String?,
         createdAt: map['created_at'] as String,
         updatedAt: map['updated_at'] as String?,
+        isCompleted: ((map['is_completed'] as num?)?.toInt() ?? 0) == 1,
+        completedAt: map['completed_at'] as String?,
+        completedBy: map['completed_by'] as String?,
       );
 }
 

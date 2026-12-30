@@ -1,12 +1,12 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../database/database_helper.dart';
+import '../theme/app_theme.dart';
 
 class BackupService {
   /// Exporta toda la base de datos (y opcionalmente fotos) a un archivo JSON local
@@ -21,7 +21,7 @@ class BackupService {
       await backupDir.create(recursive: true);
     }
 
-    final stamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+    final stamp = Formatters.fileDateStamp(DateTime.now(), includeSeconds: true);
     final file = File(p.join(backupDir.path, 'AgroAlmacen_Backup_$stamp.json'));
     await file.writeAsString(jsonContent);
 

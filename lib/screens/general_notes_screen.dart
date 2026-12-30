@@ -5,7 +5,11 @@ import '../models/master_models.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 
+enum _NoteFilter { all, pending, completed }
+
 /// Libreta de anotaciones libres del almacén con fecha, hora exacta y autor.
+/// - Solo el usuario que creó una nota puede editarla o eliminarla.
+/// - Las notas pueden marcarse como REALIZADAS con registro de quién y cuándo.
 class GeneralNotesScreen extends StatefulWidget {
   const GeneralNotesScreen({super.key});
 
@@ -18,7 +22,23 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
   final _searchCtrl = TextEditingController();
 
   bool _loading = true;
+  _NoteFilter _filter = _NoteFilter.all;
   List<WarehouseNote> _notes = [];
+
+  int? get _currentUserId => AuthService.instance.currentUser?.id;
+
+  String get _currentActorLabel {
+    final actor = AuthService.instance.currentUser;
+    if (actor == null) return 'Usuario';
+    return '${actor.fullName} (${actor.role.label})';
+  }
+
+  bool _canEditNote(WarehouseNote note) {
+    return note.canEditBy(
+      userId: _currentUserId,
+      userLabel: _currentActorLabel,
+    );
+  }
 
   @override
   void initState() {
@@ -34,7 +54,16 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final items = await _db.getWarehouseNotes(searchQuery: _searchCtrl.text);
+    bool? completedFilter;
+    if (_filter == _NoteFilter.pending) {
+      completedFilter = false;
+    } else if (_filter == _NoteFilter.completed) {
+      completedFilter = true;
+    }
+    final items = await _db.getWarehouseNotes(
+      searchQuery: _searchCtrl.text,
+      isCompletedFilter: completedFilter,
+    );
     if (!mounted) return;
     setState(() {
       _notes = items;
@@ -43,6 +72,18 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
   }
 
   Future<void> _openEditor({WarehouseNote? existing}) async {
+    if (existing != null && !_canEditNote(existing)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warning,
+          content: Text(
+            'Solo ${existing.createdByUser ?? 'el autor'} puede editar esta anotación.',
+          ),
+        ),
+      );
+      return;
+    }
+
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final contentCtrl = TextEditingController(text: existing?.content ?? '');
     final formKey = GlobalKey<FormState>();
@@ -73,7 +114,7 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
               children: [
                 Text(
                   existing == null
-                      ? 'Se guardará automáticamente con la fecha y hora actual.'
+                      ? 'Se guardará con la fecha y hora actual a tu nombre (solo tú podrás editarla).'
                       : 'Creada: ${Formatters.dateTimeDisplay(existing.createdAt)}',
                   style: const TextStyle(
                     fontSize: 12,
@@ -98,7 +139,8 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
                     labelText: 'Anotación *',
-                    hintText: 'Escribe aquí cualquier novedad o recordatorio del almacén...',
+                    hintText:
+                        'Escribe aquí cualquier novedad o recordatorio del almacén...',
                     alignLabelWithHint: true,
                   ),
                   validator: (v) => (v == null || v.trim().isEmpty)
@@ -128,23 +170,21 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
 
     if (saved != true) return;
 
-    final actor = AuthService.instance.currentUser;
-    final actorLabel = actor != null
-        ? '${actor.fullName} (${actor.role.label})'
-        : 'Usuario';
-
     try {
       if (existing == null) {
         await _db.insertWarehouseNote(
           title: titleCtrl.text,
           content: contentCtrl.text,
-          createdByUser: actorLabel,
+          createdByUserId: _currentUserId,
+          createdByUser: _currentActorLabel,
         );
       } else {
         await _db.updateWarehouseNote(
           id: existing.id!,
           title: titleCtrl.text,
           content: contentCtrl.text,
+          actorUserId: _currentUserId,
+          actorUserLabel: _currentActorLabel,
         );
       }
       await _load();
@@ -163,14 +203,50 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error al guardar: $e'),
+          content: Text(
+            e.toString().replaceFirst('Bad state: ', ''),
+          ),
           backgroundColor: AppColors.danger,
         ),
       );
     }
   }
 
+  Future<void> _toggleCompleted(WarehouseNote note) async {
+    if (note.id == null) return;
+    final nextDone = !note.isCompleted;
+    await _db.toggleWarehouseNoteCompleted(
+      id: note.id!,
+      isCompleted: nextDone,
+      completedByUser: _currentActorLabel,
+    );
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: nextDone ? AppColors.primary : AppColors.warning,
+        content: Text(
+          nextDone
+              ? 'Anotación marcada como REALIZADA ✓'
+              : 'Anotación marcada nuevamente como pendiente.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmDelete(WarehouseNote note) async {
+    if (!_canEditNote(note)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warning,
+          content: Text(
+            'Solo ${note.createdByUser ?? 'el autor'} puede eliminar esta anotación.',
+          ),
+        ),
+      );
+      return;
+    }
+
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -192,12 +268,26 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
       ),
     );
     if (confirm != true || note.id == null) return;
-    await _db.deleteWarehouseNote(note.id!);
-    await _load();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Anotación eliminada.')),
-    );
+    try {
+      await _db.deleteWarehouseNote(
+        note.id!,
+        actorUserId: _currentUserId,
+        actorUserLabel: _currentActorLabel,
+      );
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Anotación eliminada.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Bad state: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
   }
 
   @override
@@ -214,7 +304,7 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
             child: TextField(
               controller: _searchCtrl,
               onChanged: (_) => _load(),
@@ -231,6 +321,39 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                       )
                     : null,
               ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('Todas'),
+                  selected: _filter == _NoteFilter.all,
+                  onSelected: (_) {
+                    setState(() => _filter = _NoteFilter.all);
+                    _load();
+                  },
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('Pendientes'),
+                  selected: _filter == _NoteFilter.pending,
+                  onSelected: (_) {
+                    setState(() => _filter = _NoteFilter.pending);
+                    _load();
+                  },
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('Realizadas ✓'),
+                  selected: _filter == _NoteFilter.completed,
+                  onSelected: (_) {
+                    setState(() => _filter = _NoteFilter.completed);
+                    _load();
+                  },
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -251,9 +374,13 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                _searchCtrl.text.trim().isEmpty
-                                    ? 'Aún no hay anotaciones registradas'
-                                    : 'No se encontraron notas con ese texto',
+                                _searchCtrl.text.trim().isNotEmpty
+                                    ? 'No se encontraron notas con ese texto'
+                                    : (_filter == _NoteFilter.completed
+                                        ? 'No hay notas marcadas como realizadas'
+                                        : (_filter == _NoteFilter.pending
+                                            ? 'No tienes notas pendientes'
+                                            : 'Aún no hay anotaciones registradas')),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontSize: 16,
@@ -263,7 +390,7 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                               ),
                               const SizedBox(height: 6),
                               const Text(
-                                'Usa el botón "Nueva nota" para registrar recordatorios, incidencias o novedades del almacén con fecha y hora exacta.',
+                                'Usa el botón "Nueva nota" para registrar recordatorios o novedades con fecha y hora. Solo el creador puede editar su nota y cualquiera puede marcarla como realizada.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -291,10 +418,24 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
   }
 
   Widget _buildNoteCard(WarehouseNote note) {
+    final canEdit = _canEditNote(note);
+    final done = note.isCompleted;
+
     return Card(
+      color: done
+          ? AppColors.primaryContainer.withValues(alpha: 0.35)
+          : AppColors.cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: done
+              ? AppColors.primary.withValues(alpha: 0.45)
+              : AppColors.border,
+        ),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _openEditor(existing: note),
+        onTap: canEdit ? () => _openEditor(existing: note) : null,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -303,16 +444,24 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.warningContainer,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.sticky_note_2_outlined,
-                      size: 20,
-                      color: AppColors.warning,
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _toggleCompleted(note),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: done
+                            ? AppColors.primaryContainer
+                            : AppColors.warningContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        done
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked,
+                        size: 22,
+                        color: done ? AppColors.primary : AppColors.warning,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -323,10 +472,15 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                         if (note.title != null && note.title!.isNotEmpty)
                           Text(
                             note.title!,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
-                              color: AppColors.textPrimary,
+                              decoration: done
+                                  ? TextDecoration.lineThrough
+                                  : TextDecoration.none,
+                              color: done
+                                  ? AppColors.textSecondary
+                                  : AppColors.textPrimary,
                             ),
                           ),
                         const SizedBox(height: 2),
@@ -351,35 +505,52 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 20),
-                    tooltip: 'Editar',
-                    onPressed: () => _openEditor(existing: note),
-                  ),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      size: 20,
-                      color: AppColors.danger,
+                  if (canEdit) ...[
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 20),
+                      tooltip: 'Editar mi nota',
+                      onPressed: () => _openEditor(existing: note),
                     ),
-                    tooltip: 'Eliminar',
-                    onPressed: () => _confirmDelete(note),
-                  ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 20,
+                        color: AppColors.danger,
+                      ),
+                      tooltip: 'Eliminar mi nota',
+                      onPressed: () => _confirmDelete(note),
+                    ),
+                  ] else
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6, right: 4),
+                      child: Tooltip(
+                        message: 'Solo el creador puede editar esta nota',
+                        child: Icon(
+                          Icons.lock_outline,
+                          size: 18,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 10),
               Text(
                 note.content,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 14,
                   height: 1.4,
-                  color: AppColors.textPrimary,
+                  decoration:
+                      done ? TextDecoration.lineThrough : TextDecoration.none,
+                  color:
+                      done ? AppColors.textSecondary : AppColors.textPrimary,
                 ),
               ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
-                runSpacing: 4,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (note.createdByUser != null &&
                       note.createdByUser!.isNotEmpty)
@@ -402,7 +573,9 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            note.createdByUser!,
+                            canEdit
+                                ? 'Creada por ti (${note.createdByUser!})'
+                                : note.createdByUser!,
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
@@ -410,6 +583,25 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                  if (done)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Realizado ✓${note.completedBy != null ? ' • ${note.completedBy}' : ''}${note.completedAt != null ? ' (${Formatters.dateTimeDisplay(note.completedAt!)})' : ''}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   if (note.updatedAt != null && note.updatedAt!.isNotEmpty)
@@ -432,6 +624,33 @@ class _GeneralNotesScreenState extends State<GeneralNotesScreen> {
                       ),
                     ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: done
+                    ? OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          minimumSize: const Size(0, 36),
+                          foregroundColor: AppColors.textSecondary,
+                          side: const BorderSide(color: AppColors.border),
+                        ),
+                        onPressed: () => _toggleCompleted(note),
+                        icon: const Icon(Icons.undo_rounded, size: 16),
+                        label: const Text('Marcar pendiente'),
+                      )
+                    : FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          minimumSize: const Size(0, 36),
+                          backgroundColor: AppColors.primaryContainer,
+                          foregroundColor: AppColors.primary,
+                        ),
+                        onPressed: () => _toggleCompleted(note),
+                        icon: const Icon(Icons.check_circle_outline, size: 17),
+                        label: const Text('Marcar realizado'),
+                      ),
               ),
             ],
           ),

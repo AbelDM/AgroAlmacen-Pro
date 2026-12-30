@@ -34,7 +34,7 @@ Cada release incluye dos variantes firmadas y alineadas a 16 KB (compatibles con
 
 ---
 
-## Características principales (v1.7.0)
+## Características principales (v1.8.0)
 
 ### 1. Kardex Inteligente con Doble Unidad y Hora Exacta
 - **Salidas (operación principal):** botón destacado `- SALIDA` primero. Permite despachar tanto en **presentaciones enteras** (`Sacos`, `Bolsas`, `Cajas`, `Bidones`) como en **peso/volumen** (`kg`, `g`, `L`, `mL`), sin requerir número de comprobante (despacho interno a fundos) y sin firma innecesaria.
@@ -55,7 +55,7 @@ Cada release incluye dos variantes firmadas y alineadas a 16 KB (compatibles con
 
 ### 4. Control de Guías, Firmas y Notificaciones
 - **Flujo de 3 pasos en Ingresos:** `1. Firma para el proveedor` → `2. Firma para la empresa` → `3. Entrega / Recepción conforme por el Jefe de Almacén`, guardando quién firmó y la hora exacta.
-- **Vista simplificada para el Jefe de Almacén:** ve el estado de las firmas del ayudante en modo lectura y cuenta con un botón directo para confirmar **«Recibido conforme (Jefe)»**.
+- **Vista simplificada para el Jefe de Almacén:** ve el estado de las firmas del ayudante en modo lectura y cuenta con un único botón directo para confirmar **«Recibido conforme (Jefe)»**.
 - **Centro de Notificaciones:** avisa paso por paso cuántos ingresos tienen firmas/entregas incompletas (ej. *«Falta 1 de 3: Entrega firmada al Jefe»*), salidas por despachar, deudas activas y stock bajo.
 
 ### 5. Panel de Estadísticas y Control para el Jefe de Almacén
@@ -69,11 +69,15 @@ Cada release incluye dos variantes firmadas y alineadas a 16 KB (compatibles con
 - **Catálogo precargado (30 productos):** 27 Fertilizantes y 3 Agroquímicos (`Vitaris`, `Nutrisorb`, `Zurich`).
 - **Múltiples fotos por producto:** permite guardar varias fotos por producto (útil cuando distintos proveedores entregan sacos/bolsas con diferente diseño), ampliables con zoom y desplazamiento en galería.
 - **Calculadora de Pesaje (entrada manual):** calcula envases completos, peso suelto, conversión a gramos/mL y tara de balde, o acumula múltiples pesajes en balanza para pasarlos directo a una Salida.
-- **Notas Generales:** libreta libre para anotar novedades, recordatorios o incidencias del almacén, guardadas automáticamente con fecha, hora exacta y autor.
+- **Notas Generales con control de autor y estado Realizado:**
+  - Libreta libre para anotar novedades, recordatorios o incidencias del almacén con fecha, hora exacta y autor.
+  - **Solo el usuario que creó la nota puede editarla o eliminarla** (para los demás usuarios aparece protegida contra edición).
+  - **Marcar como Realizado (`✓`):** cualquier nota puede marcarse como realizada (registrando quién y cuándo la completó) y filtrarse entre *Todas*, *Pendientes* y *Realizadas*.
 
 ### 7. Reportes PDF / Excel (`.xlsx`) y Google Drive Auto-Sync
 - **Reportes exportables:** **Kardex de Movimientos**, **Stock Actual** (incluye **quién elaboró el reporte** en vista previa, PDF y Excel) y **Deudas / Pendientes**, con filtros combinables por día, semana, mes, rango de fechas, producto, categoría, cultivo, fundo y solicitante.
-- **Google Drive Auto-Sync:** vincula una sola vez tu archivo en Google Drive y configura la sincronización automática periódica (`Cada 15 min`, `30 min`, `1 hora`, `2 horas`, `6 horas` o `Solo manual`), incluyendo fotos, notas e historial de ediciones, además de subir reportes PDF/Excel directamente a Drive.
+- **Nombres de archivos con fecha `día-mes-año`:** todos los archivos descargados o exportados (PDF, Excel `.xlsx` y respaldos `.json`) usan el orden `dd-MM-yyyy` (ej. `Stock_Actual_AgroAlmacen_30-12-2026_1147.pdf`) para una lectura más clara.
+- **Google Drive Auto-Sync:** vincula una sola vez tu archivo en Google Drive y configura la sincronización automática periódica (`Cada 5 min`, `15 min`, `30 min`, `1 hora`, `6 horas`, `24 horas` o `Solo manual`), incluyendo fotos, notas (con su estado realizado) e historial de ediciones, además de subir reportes PDF/Excel directamente a Drive.
 
 ---
 
@@ -92,11 +96,11 @@ El APK compilado se genera en `build/app/outputs/flutter-apk/app-release.apk`.
 
 El repositorio incluye un flujo de GitHub Actions (`.github/workflows/release-apk.yml`) que corre `flutter analyze`, `flutter test`, compila los APKs firmados (universal + `arm64`), verifica alineación de 16 KB y firma v1/v2/v3, y publica el Release automáticamente al subir una etiqueta `v*`:
 
-1. Actualiza `version:` en `pubspec.yaml` (ej. `1.7.0+11`), `UpdateService.fallbackVersion` y `MainActivity.kt`.
+1. Actualiza `version:` en `pubspec.yaml` (ej. `1.8.0+12`), `UpdateService.fallbackVersion` y `MainActivity.kt`.
 2. Crea y sube la etiqueta:
    ```bash
-   git tag v1.7.0
+   git tag v1.8.0
    git push origin main
-   git push origin v1.7.0
+   git push origin v1.8.0
    ```
 3. GitHub Actions publicará el Release con ambos APKs listos para descargar e instalar sobre versiones previas sin perder datos.

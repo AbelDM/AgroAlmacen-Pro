@@ -25,7 +25,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 8;
+  static const int _dbVersion = 9;
 
   static String _nowTimeHm() {
     final now = DateTime.now();
@@ -81,9 +81,38 @@ class DatabaseHelper {
           if (oldVersion < 8) {
             await _migrateV7ToV8(db);
           }
+          if (oldVersion < 9) {
+            await _migrateV8ToV9(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _migrateV8ToV9(Database db) async {
+    await _createNotesAndEditLogTables(db);
+    final cols = await db.rawQuery('PRAGMA table_info(warehouse_notes)');
+    final names = cols.map((c) => c['name'] as String).toSet();
+    if (!names.contains('created_by_user_id')) {
+      await db.execute(
+        'ALTER TABLE warehouse_notes ADD COLUMN created_by_user_id INTEGER',
+      );
+    }
+    if (!names.contains('is_completed')) {
+      await db.execute(
+        'ALTER TABLE warehouse_notes ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!names.contains('completed_at')) {
+      await db.execute(
+        'ALTER TABLE warehouse_notes ADD COLUMN completed_at TEXT',
+      );
+    }
+    if (!names.contains('completed_by')) {
+      await db.execute(
+        'ALTER TABLE warehouse_notes ADD COLUMN completed_by TEXT',
+      );
+    }
   }
 
   Future<void> _createNotesAndEditLogTables(Database db) async {
@@ -92,9 +121,13 @@ class DatabaseHelper {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title TEXT,
         content TEXT NOT NULL,
+        created_by_user_id INTEGER,
         created_by_user TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT
+        updated_at TEXT,
+        is_completed INTEGER NOT NULL DEFAULT 0,
+        completed_at TEXT,
+        completed_by TEXT
       )
     ''');
 
@@ -2761,11 +2794,18 @@ class DatabaseHelper {
   // ANOTACIONES LIBRES GENERALES CON FECHA Y HORA
   // ===========================================================================
 
-  Future<List<WarehouseNote>> getWarehouseNotes({String? searchQuery}) async {
+  Future<List<WarehouseNote>> getWarehouseNotes({
+    String? searchQuery,
+    bool? isCompletedFilter,
+  }) async {
     final db = await database;
     final rows = await db.query(
       'warehouse_notes',
-      orderBy: 'created_at DESC, id DESC',
+      where: isCompletedFilter == null ? null : 'is_completed = ?',
+      whereArgs: isCompletedFilter == null
+          ? null
+          : [isCompletedFilter ? 1 : 0],
+      orderBy: 'is_completed ASC, created_at DESC, id DESC',
     );
     final list = rows.map(WarehouseNote.fromMap).toList();
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
@@ -2773,7 +2813,8 @@ class DatabaseHelper {
           .where((n) =>
               Formatters.matchesQuery(n.title ?? '', searchQuery) ||
               Formatters.matchesQuery(n.content, searchQuery) ||
-              Formatters.matchesQuery(n.createdByUser ?? '', searchQuery))
+              Formatters.matchesQuery(n.createdByUser ?? '', searchQuery) ||
+              Formatters.matchesQuery(n.completedBy ?? '', searchQuery))
           .toList();
     }
     return list;
@@ -2782,6 +2823,7 @@ class DatabaseHelper {
   Future<WarehouseNote> insertWarehouseNote({
     String? title,
     required String content,
+    int? createdByUserId,
     String? createdByUser,
   }) async {
     final cleanContent = content.trim();
@@ -2798,29 +2840,54 @@ class DatabaseHelper {
     final id = await db.insert('warehouse_notes', {
       'title': cleanTitle,
       'content': cleanContent,
+      'created_by_user_id': createdByUserId,
       'created_by_user': cleanUser,
       'created_at': now,
       'updated_at': null,
+      'is_completed': 0,
+      'completed_at': null,
+      'completed_by': null,
     });
     return WarehouseNote(
       id: id,
       title: cleanTitle,
       content: cleanContent,
+      createdByUserId: createdByUserId,
       createdByUser: cleanUser,
       createdAt: now,
+      isCompleted: false,
     );
   }
 
+  /// Edita una nota existente. Si se indican datos del usuario actor, verifica
+  /// estrictamente que sea el mismo usuario que creó la nota.
   Future<void> updateWarehouseNote({
     required int id,
     String? title,
     required String content,
+    int? actorUserId,
+    String? actorUserLabel,
   }) async {
     final cleanContent = content.trim();
     if (cleanContent.isEmpty) {
       throw ArgumentError('El contenido de la anotación no puede estar vacío.');
     }
     final db = await database;
+    final rows = await db.query(
+      'warehouse_notes',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Anotación no encontrada.');
+    }
+    final existing = WarehouseNote.fromMap(rows.first);
+    if ((actorUserId != null || actorUserLabel != null) &&
+        !existing.canEditBy(userId: actorUserId, userLabel: actorUserLabel)) {
+      throw StateError('Solo el usuario que creó esta anotación puede editarla.');
+    }
+
     final now = DateTime.now().toIso8601String();
     final cleanTitle =
         (title == null || title.trim().isEmpty) ? null : title.trim();
@@ -2836,8 +2903,51 @@ class DatabaseHelper {
     );
   }
 
-  Future<void> deleteWarehouseNote(int id) async {
+  /// Marca o desmarca una nota como REALIZADA, registrando quién y cuándo lo hizo.
+  Future<void> toggleWarehouseNoteCompleted({
+    required int id,
+    required bool isCompleted,
+    String? completedByUser,
+  }) async {
     final db = await database;
+    final now = DateTime.now().toIso8601String();
+    final cleanUser =
+        (completedByUser == null || completedByUser.trim().isEmpty)
+            ? null
+            : completedByUser.trim();
+    await db.update(
+      'warehouse_notes',
+      {
+        'is_completed': isCompleted ? 1 : 0,
+        'completed_at': isCompleted ? now : null,
+        'completed_by': isCompleted ? cleanUser : null,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteWarehouseNote(
+    int id, {
+    int? actorUserId,
+    String? actorUserLabel,
+  }) async {
+    final db = await database;
+    if (actorUserId != null || actorUserLabel != null) {
+      final rows = await db.query(
+        'warehouse_notes',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final existing = WarehouseNote.fromMap(rows.first);
+      if (!existing.canEditBy(userId: actorUserId, userLabel: actorUserLabel)) {
+        throw StateError(
+          'Solo el usuario que creó esta anotación puede eliminarla.',
+        );
+      }
+    }
     await db.delete('warehouse_notes', where: 'id = ?', whereArgs: [id]);
   }
 

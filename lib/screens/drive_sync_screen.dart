@@ -1,4 +1,3 @@
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
@@ -102,7 +101,7 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
       final endIso = Formatters.dateIso(monthEnd);
       final periodLabel =
           'Del ${Formatters.dateDisplay(startIso)} al ${Formatters.dateDisplay(endIso)}';
-      final stamp = DateFormat('yyyyMMdd_HHmm').format(now);
+      final stamp = Formatters.fileDateStamp(now);
 
       late final String fileName;
       late final String mimeType;

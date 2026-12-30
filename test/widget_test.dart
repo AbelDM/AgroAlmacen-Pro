@@ -1289,5 +1289,90 @@ void main() {
       expect(restoredLogs.length, 1);
       expect(restoredLogs.first.editedByUser, 'Luis Ayudante (Ayudante de Almacén)');
     });
+
+    test('v1.8.0: notas generales solo editables por su creador, marcar como realizado y fecha día-mes-año en archivos', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final ayudante = (await db.authenticate('ayudante', '1234'))!;
+      final jefe = (await db.authenticate('jefe', '1234'))!;
+      final ayudanteLabel = '${ayudante.fullName} (${ayudante.role.label})';
+      final jefeLabel = '${jefe.fullName} (${jefe.role.label})';
+
+      // 1. Ayudante crea una nota
+      final note = await db.insertWarehouseNote(
+        title: 'Revisar lote de Urea',
+        content: 'Separar 5 sacos para el fundo Posada',
+        createdByUserId: ayudante.id,
+        createdByUser: ayudanteLabel,
+      );
+      expect(note.isCompleted, isFalse);
+      expect(note.canEditBy(userId: ayudante.id, userLabel: ayudanteLabel), isTrue);
+      expect(note.canEditBy(userId: jefe.id, userLabel: jefeLabel), isFalse);
+
+      // 2. Otro usuario (Jefe) NO puede editar ni eliminar la nota del Ayudante
+      await expectLater(
+        db.updateWarehouseNote(
+          id: note.id!,
+          title: 'Intento de edición',
+          content: 'No permitido',
+          actorUserId: jefe.id,
+          actorUserLabel: jefeLabel,
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        db.deleteWarehouseNote(
+          note.id!,
+          actorUserId: jefe.id,
+          actorUserLabel: jefeLabel,
+        ),
+        throwsStateError,
+      );
+
+      // 3. El creador (Ayudante) SÍ puede editar su propia nota
+      await db.updateWarehouseNote(
+        id: note.id!,
+        title: 'Revisar lote de Urea (actualizado)',
+        content: 'Separar 6 sacos para el fundo Posada',
+        actorUserId: ayudante.id,
+        actorUserLabel: ayudanteLabel,
+      );
+
+      // 4. Marcar como REALIZADO y filtrar por pendientes / realizadas
+      expect((await db.getWarehouseNotes(isCompletedFilter: false)).length, 1);
+      expect((await db.getWarehouseNotes(isCompletedFilter: true)), isEmpty);
+
+      await db.toggleWarehouseNoteCompleted(
+        id: note.id!,
+        isCompleted: true,
+        completedByUser: jefeLabel,
+      );
+      expect((await db.getWarehouseNotes(isCompletedFilter: false)), isEmpty);
+      final doneNotes = await db.getWarehouseNotes(isCompletedFilter: true);
+      expect(doneNotes.length, 1);
+      expect(doneNotes.first.isCompleted, isTrue);
+      expect(doneNotes.first.completedBy, jefeLabel);
+      expect(doneNotes.first.completedAt, isNotNull);
+
+      // 5. Respaldo JSON conserva created_by_user_id y estado realizado
+      final backup = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(backup);
+      final restored = await db2.getWarehouseNotes();
+      expect(restored.length, 1);
+      expect(restored.first.createdByUserId, ayudante.id);
+      expect(restored.first.isCompleted, isTrue);
+      expect(restored.first.completedBy, jefeLabel);
+
+      // 6. Formato de fecha día-mes-año en nombres de archivo descargados
+      final sampleDt = DateTime(2026, 12, 30, 9, 5, 7);
+      expect(Formatters.fileDateStamp(sampleDt), '30-12-2026_0905');
+      expect(
+        Formatters.fileDateStamp(sampleDt, includeSeconds: true),
+        '30-12-2026_090507',
+      );
+    });
   });
 }

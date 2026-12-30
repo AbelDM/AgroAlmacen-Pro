@@ -234,6 +234,13 @@ class Formatters {
     }
   }
 
+  /// Formato de fecha para nombres de archivos descargados en orden día-mes-año
+  /// (ej. `30-12-2026_1147` o `30-12-2026_114725`).
+  static String fileDateStamp(DateTime date, {bool includeSeconds = false}) {
+    final pattern = includeSeconds ? 'dd-MM-yyyy_HHmmss' : 'dd-MM-yyyy_HHmm';
+    return DateFormat(pattern).format(date);
+  }
+
   /// Normaliza texto para búsquedas ignorando tildes/diacríticos y mayúsculas.
   /// Ej: "Ácido bórico" -> "acido borico", "Almácigo" -> "almacigo".
   static String normalizeSearch(String input) {

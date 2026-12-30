@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:intl/intl.dart';
 
 import '../database/database_helper.dart';
 import '../models/debt.dart';
@@ -242,7 +241,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }) async {
     setState(() => _exporting = true);
     try {
-      final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+      final stamp = Formatters.fileDateStamp(DateTime.now());
       late final Uint8List bytes;
       late final String fileName;
       late final String title;
@@ -315,7 +314,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _exportExcel({bool saveToDrive = false}) async {
     setState(() => _exporting = true);
     try {
-      final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+      final stamp = Formatters.fileDateStamp(DateTime.now());
       late final Uint8List bytes;
       late final String fileName;
       late final String subject;

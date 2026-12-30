@@ -196,7 +196,7 @@ class DriveSyncService {
       includePhotos: withPhotos,
     );
 
-    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final stamp = DateFormat('dd-MM-yyyy_HHmm').format(DateTime.now());
     final suggestedName = 'AgroAlmacen_DriveSync_$stamp.json';
 
     final res = await _channel.invokeMapMethod<String, dynamic>(
