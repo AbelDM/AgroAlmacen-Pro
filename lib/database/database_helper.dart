@@ -25,7 +25,7 @@ class DatabaseHelper {
   Database? _db;
 
   static const String _dbName = 'agro_almacen_pro.db';
-  static const int _dbVersion = 9;
+  static const int _dbVersion = 10;
 
   static String _nowTimeHm() {
     final now = DateTime.now();
@@ -84,9 +84,28 @@ class DatabaseHelper {
           if (oldVersion < 9) {
             await _migrateV8ToV9(db);
           }
+          if (oldVersion < 10) {
+            await _migrateV9ToV10(db);
+          }
         },
       ),
     );
+  }
+
+  Future<void> _migrateV9ToV10(Database db) async {
+    await _createNotesAndEditLogTables(db);
+    final cols = await db.rawQuery('PRAGMA table_info(movement_edit_logs)');
+    final names = cols.map((c) => c['name'] as String).toSet();
+    if (!names.contains('action_type')) {
+      await db.execute(
+        "ALTER TABLE movement_edit_logs ADD COLUMN action_type TEXT NOT NULL DEFAULT 'editado'",
+      );
+    }
+    if (!names.contains('seen_by_manager')) {
+      await db.execute(
+        'ALTER TABLE movement_edit_logs ADD COLUMN seen_by_manager INTEGER NOT NULL DEFAULT 0',
+      );
+    }
   }
 
   Future<void> _migrateV8ToV9(Database db) async {
@@ -138,9 +157,11 @@ class DatabaseHelper {
         product_id INTEGER NOT NULL,
         product_name TEXT NOT NULL,
         movement_type TEXT NOT NULL,
+        action_type TEXT NOT NULL DEFAULT 'editado',
         edited_by_user TEXT NOT NULL,
         edited_at TEXT NOT NULL,
-        changes_summary TEXT NOT NULL
+        changes_summary TEXT NOT NULL,
+        seen_by_manager INTEGER NOT NULL DEFAULT 0
       )
     ''');
   }
@@ -1410,7 +1431,7 @@ class DatabaseHelper {
         }
       }
 
-      // Guardar registro permanente de auditoría de edición (para control del Jefe)
+      // Guardar registro permanente de auditoría de edición (para notificación y control del Jefe)
       final summaryText = changes.isEmpty
           ? 'Edición guardada (actualización de fotos/estado)'
           : changes.join(' · ');
@@ -1419,9 +1440,11 @@ class DatabaseHelper {
         'product_id': productId,
         'product_name': product.name,
         'movement_type': existing.movementType,
+        'action_type': 'editado',
         'edited_by_user': cleanEditor ?? 'Usuario',
         'edited_at': now,
         'changes_summary': summaryText,
+        'seen_by_manager': 0,
       });
 
       final savedMov = await _getMovementByIdTxn(txn, movementId);
@@ -1569,19 +1592,31 @@ class DatabaseHelper {
 
   /// Elimina un movimiento y recalcula el saldo histórico del producto.
   /// Un registro de `stock_inicial` solo puede ser eliminado por el Super Admin.
-  Future<void> deleteMovement(int movementId, {AppUser? actor}) async {
+  /// Registra automáticamente la eliminación en `movement_edit_logs` para notificar al Jefe.
+  Future<void> deleteMovement(
+    int movementId, {
+    AppUser? actor,
+    String? actorLabel,
+  }) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
     await db.transaction((txn) async {
-      final rows = await txn.query(
-        'movements',
-        where: 'id = ?',
-        whereArgs: [movementId],
-        limit: 1,
-      );
+      final rows = await txn.rawQuery('''
+        SELECT m.*,
+               p.name AS product_name,
+               p.presentation AS product_presentation,
+               p.base_unit AS product_base_unit
+        FROM movements m
+        JOIN products p ON p.id = m.product_id
+        WHERE m.id = ?
+        LIMIT 1
+      ''', [movementId]);
       if (rows.isEmpty) return;
-      final productId = rows.first['product_id'] as int;
-      final movType = rows.first['movement_type'] as String;
+      final row = rows.first;
+      final productId = row['product_id'] as int;
+      final movType = row['movement_type'] as String;
+      final productName = (row['product_name'] as String?) ?? 'Producto #$productId';
+      final baseUnit = (row['product_base_unit'] as String?) ?? 'kg';
 
       if (movType == 'stock_inicial' &&
           actor != null &&
@@ -1613,6 +1648,42 @@ class DatabaseHelper {
           where: 'id = ?',
           whereArgs: [productId],
         );
+      } else {
+        final qtyVal = movType == 'ingreso'
+            ? ((row['entry_base_qty'] as num?) ?? 0).toDouble()
+            : ((row['exit_base_qty'] as num?) ?? 0).toDouble();
+        final movDate = (row['date'] as String?) ?? '';
+        final movTime = (row['movement_time'] as String?) ?? '';
+        final voucher = ((row['voucher_number'] as String?) ?? '').trim();
+        final partner = ((row['partner_name'] as String?) ?? '').trim();
+        final dest = ((row['origin_destination'] as String?) ?? '').trim();
+
+        final parts = <String>[
+          'Eliminó ${movType == 'ingreso' ? 'Ingreso' : 'Salida'} de ${Formatters.qtyWithUnit(qtyVal, baseUnit)}',
+          if (movDate.isNotEmpty)
+            'Fecha mov.: ${Formatters.dateDisplay(movDate)}${movTime.isNotEmpty ? ' $movTime' : ''}',
+          if (voucher.isNotEmpty) 'Guía: $voucher',
+          if (partner.isNotEmpty) partner,
+          if (movType == 'salida' && dest.isNotEmpty) dest,
+        ];
+
+        final resolvedActor = (actorLabel != null && actorLabel.trim().isNotEmpty)
+            ? actorLabel.trim()
+            : (actor != null
+                ? '${actor.fullName} (${actor.role.label})'
+                : 'Usuario');
+
+        await txn.insert('movement_edit_logs', {
+          'movement_id': movementId,
+          'product_id': productId,
+          'product_name': productName,
+          'movement_type': movType,
+          'action_type': 'eliminado',
+          'edited_by_user': resolvedActor,
+          'edited_at': now,
+          'changes_summary': parts.join(' · '),
+          'seen_by_manager': 0,
+        });
       }
 
       await _recalculateProductKardex(txn, productId, now);
@@ -2178,6 +2249,12 @@ class DatabaseHelper {
       WHERE movement_type = 'ingreso'
     ''');
     final guides = await getGuidesSummary();
+    final unreadAuditCount = Sqflite.firstIntValue(await db.rawQuery('''
+          SELECT COUNT(*)
+          FROM movement_edit_logs
+          WHERE seen_by_manager = 0
+        ''')) ??
+        0;
 
     return DashboardSummary(
       totalProducts: totalProducts,
@@ -2193,7 +2270,34 @@ class DatabaseHelper {
           (sigRows.first['incomplete_cnt'] as num?)?.toInt() ?? 0,
       totalMissingEntrySteps:
           (sigRows.first['missing_steps'] as num?)?.toInt() ?? 0,
+      unreadAuditCount: unreadAuditCount,
     );
+  }
+
+  /// Devuelve las fechas distintas (YYYY-MM-DD, orden descendente) que tienen
+  /// movimientos registrados, opcionalmente filtradas por tipo.
+  Future<List<String>> getDistinctMovementDates({String? movementType}) async {
+    final db = await database;
+    String where = '';
+    final args = <Object?>[];
+    if (movementType != null && movementType.isNotEmpty) {
+      if (movementType == 'ingreso') {
+        where = "WHERE movement_type IN ('ingreso', 'stock_inicial')";
+      } else {
+        where = 'WHERE movement_type = ?';
+        args.add(movementType);
+      }
+    }
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT date
+      FROM movements
+      $where
+      ORDER BY date DESC
+    ''', args);
+    return rows
+        .map((r) => (r['date'] as String?) ?? '')
+        .where((d) => d.isNotEmpty)
+        .toList();
   }
 
   // ===========================================================================
@@ -2797,6 +2901,8 @@ class DatabaseHelper {
   Future<List<WarehouseNote>> getWarehouseNotes({
     String? searchQuery,
     bool? isCompletedFilter,
+    int? ownerUserId,
+    String? ownerUserLabel,
   }) async {
     final db = await database;
     final rows = await db.query(
@@ -2807,7 +2913,15 @@ class DatabaseHelper {
           : [isCompletedFilter ? 1 : 0],
       orderBy: 'is_completed ASC, created_at DESC, id DESC',
     );
-    final list = rows.map(WarehouseNote.fromMap).toList();
+    var list = rows.map(WarehouseNote.fromMap).toList();
+    if (ownerUserId != null || ownerUserLabel != null) {
+      list = list
+          .where((n) => n.canEditBy(
+                userId: ownerUserId,
+                userLabel: ownerUserLabel,
+              ))
+          .toList();
+    }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       return list
           .where((n) =>
@@ -2952,8 +3066,27 @@ class DatabaseHelper {
   }
 
   // ===========================================================================
-  // HISTORIAL DE EDICIONES Y ESTADÍSTICAS PARA JEFE DE ALMACÉN
+  // HISTORIAL DE EDICIONES / ELIMINACIONES Y ESTADÍSTICAS PARA JEFE DE ALMACÉN
   // ===========================================================================
+
+  Future<List<MovementEditLog>> getUnreadAuditLogs() async {
+    final db = await database;
+    final rows = await db.query(
+      'movement_edit_logs',
+      where: 'seen_by_manager = 0',
+      orderBy: 'edited_at DESC, id DESC',
+    );
+    return rows.map(MovementEditLog.fromMap).toList();
+  }
+
+  Future<void> markAllAuditLogsSeen() async {
+    final db = await database;
+    await db.update(
+      'movement_edit_logs',
+      {'seen_by_manager': 1},
+      where: 'seen_by_manager = 0',
+    );
+  }
 
   Future<List<MovementEditLog>> getMovementEditLogs({
     int? movementId,

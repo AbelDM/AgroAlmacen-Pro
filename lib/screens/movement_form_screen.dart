@@ -587,13 +587,13 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           partnerName: partner,
           quantity: qty,
           exitInputUnit: _isEntry ? null : _exitUnit,
-          cropName: _selectedCrop,
-          originDestination: _selectedLocation,
+          cropName: _isEntry ? '' : _selectedCrop,
+          originDestination: _isEntry ? 'Empresa' : _selectedLocation,
           notes: _notesCtrl.text,
           updatedByUser: actorLabel,
           documentPhotoPath: _documentPhotoPath,
           invoicePhotoPath: _isEntry ? _invoicePhotoPath : null,
-          isSigned: _isSigned,
+          isSigned: _isEntry ? _isSigned : false,
           companySigned: _isEntry ? _companySigned : null,
           deliveredToBoss: _isEntry ? _deliveredToBoss : null,
           markDispatched: _isEntry ? null : _markDispatched,
@@ -623,8 +623,8 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           voucherNumber: voucher,
           partnerName: partner,
           packagesCount: qty,
-          cropName: _selectedCrop,
-          originDestination: _selectedLocation,
+          cropName: '',
+          originDestination: 'Empresa',
           notes: _notesCtrl.text,
           createdByUser: actorLabel,
           documentPhotoPath: _documentPhotoPath,
@@ -1434,54 +1434,55 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
                     ),
                   ],
 
-                  const SizedBox(height: 16),
-
-                  // Cultivo y Origen/Destino (Fundo)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _crops.any((c) => c.name == _selectedCrop)
-                              ? _selectedCrop
-                              : (_crops.isNotEmpty ? _crops.first.name : null),
-                          decoration: const InputDecoration(
-                            labelText: 'Cultivo *',
-                            prefixIcon: Icon(Icons.grass_rounded, size: 20),
+                  // Cultivo y Origen/Destino (Fundo) — solo aplica para Salidas (los ingresos van directo a la empresa)
+                  if (!_isEntry) ...[
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _crops.any((c) => c.name == _selectedCrop)
+                                ? _selectedCrop
+                                : (_crops.isNotEmpty ? _crops.first.name : null),
+                            decoration: const InputDecoration(
+                              labelText: 'Cultivo *',
+                              prefixIcon: Icon(Icons.grass_rounded, size: 20),
+                            ),
+                            items: _crops
+                                .map((c) => DropdownMenuItem(
+                                      value: c.name,
+                                      child: Text(c.name),
+                                    ))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) setState(() => _selectedCrop = v);
+                            },
                           ),
-                          items: _crops
-                              .map((c) => DropdownMenuItem(
-                                    value: c.name,
-                                    child: Text(c.name),
-                                  ))
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) setState(() => _selectedCrop = v);
-                          },
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _locations.any((l) => l.name == _selectedLocation)
-                              ? _selectedLocation
-                              : (_locations.isNotEmpty ? _locations.first.name : null),
-                          decoration: const InputDecoration(
-                            labelText: 'Origen / Destino *',
-                            prefixIcon: Icon(Icons.location_on_outlined, size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _locations.any((l) => l.name == _selectedLocation)
+                                ? _selectedLocation
+                                : (_locations.isNotEmpty ? _locations.first.name : null),
+                            decoration: const InputDecoration(
+                              labelText: 'Origen / Destino *',
+                              prefixIcon: Icon(Icons.location_on_outlined, size: 20),
+                            ),
+                            items: _locations
+                                .map((l) => DropdownMenuItem(
+                                      value: l.name,
+                                      child: Text(l.name),
+                                    ))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) setState(() => _selectedLocation = v);
+                            },
                           ),
-                          items: _locations
-                              .map((l) => DropdownMenuItem(
-                                    value: l.name,
-                                    child: Text(l.name),
-                                  ))
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) setState(() => _selectedLocation = v);
-                          },
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // DOCUMENTOS FÍSICOS (Ingresos: Guía y/o Factura — 1 o ambas; Salidas: Solicitud)

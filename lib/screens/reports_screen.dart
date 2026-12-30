@@ -226,7 +226,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (_selectedCrop != 'Todos') parts.add('Cultivo: $_selectedCrop');
     if (_selectedLocation != 'Todos') parts.add('Fundo: $_selectedLocation');
     if (_selectedPartner != 'Todos') parts.add('Solic: $_selectedPartner');
-    return parts.isEmpty ? 'Sin filtros adicionales' : parts.join(' | ');
+    return parts.join(' | ');
   }
 
   String? get _currentAuthorLabel {
@@ -253,8 +253,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             periodLabel: _periodLabel,
             filtersSummary: _filtersSummary,
           );
-          fileName = 'Kardex_AgroAlmacen_$stamp.pdf';
-          title = 'Reporte Kardex AgroAlmacén Pro';
+          fileName = 'Kardex_$stamp.pdf';
+          title = 'Reporte Kardex';
           break;
         case ReportType.stock:
           bytes = await ReportService.buildStockPdf(
@@ -262,8 +262,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             filtersSummary: _filtersSummary,
             generatedBy: _currentAuthorLabel,
           );
-          fileName = 'Stock_Actual_AgroAlmacen_$stamp.pdf';
-          title = 'Reporte Stock Actual AgroAlmacén Pro';
+          fileName = 'Stock_Actual_$stamp.pdf';
+          title = 'Reporte de Stock Actual';
           break;
         case ReportType.debts:
           bytes = await ReportService.buildDebtsPdf(
@@ -271,8 +271,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
             periodLabel: _periodLabel,
             filtersSummary: _filtersSummary,
           );
-          fileName = 'Deudas_Pendientes_AgroAlmacen_$stamp.pdf';
-          title = 'Reporte Deudas Pendientes AgroAlmacén Pro';
+          fileName = 'Entregas_Pendientes_$stamp.pdf';
+          title = 'Reporte de Entregas Pendientes';
           break;
       }
 
@@ -325,24 +325,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
             movements: _movements,
             periodLabel: _periodLabel,
           );
-          fileName = 'Kardex_AgroAlmacen_$stamp.xlsx';
-          subject = 'Excel Kardex - AgroAlmacén Pro';
+          fileName = 'Kardex_$stamp.xlsx';
+          subject = 'Reporte Kardex (Excel)';
           break;
         case ReportType.stock:
           bytes = ReportService.buildStockExcel(
             products: _stockProducts,
             generatedBy: _currentAuthorLabel,
           );
-          fileName = 'Stock_Actual_AgroAlmacen_$stamp.xlsx';
-          subject = 'Excel Stock Actual - AgroAlmacén Pro';
+          fileName = 'Stock_Actual_$stamp.xlsx';
+          subject = 'Reporte Stock Actual (Excel)';
           break;
         case ReportType.debts:
           bytes = ReportService.buildDebtsExcel(
             debts: _debts,
             periodLabel: _periodLabel,
           );
-          fileName = 'Deudas_Pendientes_AgroAlmacen_$stamp.xlsx';
-          subject = 'Excel Deudas Pendientes - AgroAlmacén Pro';
+          fileName = 'Entregas_Pendientes_$stamp.xlsx';
+          subject = 'Reporte Entregas Pendientes (Excel)';
           break;
       }
 

@@ -977,7 +977,7 @@ class _SettingsMastersScreenState extends State<SettingsMastersScreen>
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Versión 1.8.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con relación automática Ingeniero → Cultivo → Fundo, búsqueda sin importar tildes, reporte de stock con autor, archivos descargados con fecha día-mes-año, notas generales con edición exclusiva del autor y marcado como realizado, auditoría de ediciones, estadísticas semanales/mensuales y control simplificado de guías para el Jefe.',
+                  'Versión 1.9.0 • Offline-First SQLite + Auto-Sync Google Drive\nGestión de Kardex agrícola con vista diaria y selector de fechas, ingresos sin cultivo/fundo, eliminación con advertencia y notificación con hora exacta al Jefe, notas generales privadas con acordeón de realizadas, reportes PDF/Excel limpios con fecha día-mes-año, búsqueda sin tildes y estadísticas semanales/mensuales.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 12),

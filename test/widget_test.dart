@@ -5,6 +5,7 @@ import 'package:agro_almacen_pro/services/report_service.dart';
 import 'package:agro_almacen_pro/services/unit_converter.dart';
 import 'package:agro_almacen_pro/services/update_service.dart';
 import 'package:agro_almacen_pro/theme/app_theme.dart';
+import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -319,7 +320,7 @@ void main() {
       expect(ayudante.role.canRegisterMovements, isTrue);
       expect(ayudante.role.canViewAndExportReports, isTrue);
       expect(ayudante.role.canManageProducts, isFalse);
-      expect(ayudante.role.canDeleteMovements, isFalse);
+      expect(ayudante.role.canDeleteMovements, isTrue);
       expect(ayudante.role.canManageUsers, isFalse);
 
       // 4. Jefe de Almacén puede crear ayudantes, pero NO jefes ni super admins
@@ -1373,6 +1374,170 @@ void main() {
         Formatters.fileDateStamp(sampleDt, includeSeconds: true),
         '30-12-2026_090507',
       );
+    });
+
+    test('v1.9.0: notas privadas por usuario, ingresos sin cultivo/fundo, reportes limpios, eliminación auditada con notificación al Jefe y fechas del Kardex', () async {
+      final db = await createInMemoryDb();
+      addTearDown(db.close);
+
+      final ayudante = (await db.authenticate('ayudante', '1234'))!;
+      final jefe = (await db.authenticate('jefe', '1234'))!;
+      final ayudanteLabel = '${ayudante.fullName} (${ayudante.role.label})';
+      final jefeLabel = '${jefe.fullName} (${jefe.role.label})';
+
+      // 1. Notas privadas por usuario: el Jefe NO ve las notas del Ayudante ni viceversa
+      await db.insertWarehouseNote(
+        title: 'Nota privada del Jefe',
+        content: 'Coordinar compra de Nitrato de Calcio',
+        createdByUserId: jefe.id,
+        createdByUser: jefeLabel,
+      );
+      await db.insertWarehouseNote(
+        title: 'Nota privada del Ayudante',
+        content: 'Revisar balanza electrónica',
+        createdByUserId: ayudante.id,
+        createdByUser: ayudanteLabel,
+      );
+
+      final jefeNotes = await db.getWarehouseNotes(
+        ownerUserId: jefe.id,
+        ownerUserLabel: jefeLabel,
+      );
+      expect(jefeNotes.length, 1);
+      expect(jefeNotes.first.title, 'Nota privada del Jefe');
+
+      final ayudanteNotes = await db.getWarehouseNotes(
+        ownerUserId: ayudante.id,
+        ownerUserLabel: ayudanteLabel,
+      );
+      expect(ayudanteNotes.length, 1);
+      expect(ayudanteNotes.first.title, 'Nota privada del Ayudante');
+
+      // 2. Ingreso sin cultivo ni fundo (va a la empresa) + fechas distintas en Kardex
+      final urea = (await db.getProducts()).firstWhere((p) => p.name == 'Urea');
+      final entryDay1 = await db.recordEntry(
+        productId: urea.id!,
+        date: '2026-12-29',
+        movementTime: '08:15',
+        voucherNumber: 'GR-0901',
+        partnerName: 'AgroProveedor SAC',
+        packagesCount: 3, // 150 kg
+        cropName: '',
+        originDestination: 'Empresa',
+        createdByUser: ayudanteLabel,
+      );
+      expect(entryDay1.movement.cropName, '');
+      expect(entryDay1.movement.originDestination, 'Empresa');
+
+      final exitDay2 = await db.recordExit(
+        productId: urea.id!,
+        date: '2026-12-30',
+        movementTime: '09:40',
+        partnerName: 'Ing. Mariela',
+        inputQuantity: 50,
+        inputUnit: 'kg',
+        cropName: 'Cebolla',
+        originDestination: 'Fundo Posada',
+        createdByUser: ayudanteLabel,
+      );
+      expect((await db.getProductById(urea.id!))!.currentStock, 100.0);
+
+      // Fechas distintas para el selector diario del Kardex (descendente)
+      final distinctDates = await db.getDistinctMovementDates();
+      expect(distinctDates, ['2026-12-30', '2026-12-29']);
+      final onlyDay2 = await db.getMovements(
+        startDate: '2026-12-30',
+        endDate: '2026-12-30',
+      );
+      expect(onlyDay2.length, 1);
+      expect(onlyDay2.first.id, exitDay2.movement.id);
+
+      // 3. Reportes exportados limpios: sin nombre de app, sin deuda pendiente, sin estado,
+      //    sin "Sin filtros adicionales" y "Elaborado por:" exactamente 1 vez
+      final prods = await db.getProducts();
+      final stockExcelBytes = ReportService.buildStockExcel(
+        products: prods,
+        generatedBy: jefeLabel,
+      );
+      final decodedStock = Excel.decodeBytes(stockExcelBytes);
+      final stockSheet = decodedStock.tables.values.first;
+      final allStockCells = <String>[];
+      for (final row in stockSheet.rows) {
+        for (final cell in row) {
+          final v = cell?.value?.toString() ?? '';
+          if (v.isNotEmpty) allStockCells.add(v);
+        }
+      }
+      final joinedStock = allStockCells.join('\n');
+      expect(joinedStock.toLowerCase(), isNot(contains('agroalmacén')));
+      expect(joinedStock.toLowerCase(), isNot(contains('agroalmacen')));
+      expect(joinedStock.toLowerCase(), isNot(contains('deuda pendiente')));
+      expect(joinedStock.toLowerCase(), isNot(contains('sin filtros adicionales')));
+      expect(allStockCells.contains('Estado'), isFalse);
+      final elaboradoCount =
+          allStockCells.where((c) => c.startsWith('Elaborado por:')).length;
+      expect(elaboradoCount, 1);
+
+      final stockPdfBytes = await ReportService.buildStockPdf(
+        products: prods,
+        filtersSummary: '',
+        generatedBy: jefeLabel,
+      );
+      expect(stockPdfBytes.sublist(0, 4), [0x25, 0x50, 0x44, 0x46]);
+
+      final kardexExcelBytes = ReportService.buildKardexExcel(
+        movements: await db.getMovements(),
+        periodLabel: '30/12/2026',
+      );
+      final decodedKardex = Excel.decodeBytes(kardexExcelBytes);
+      final kardexCells = decodedKardex.tables.values.first.rows
+          .expand((r) => r)
+          .map((c) => c?.value?.toString() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final joinedKardex = kardexCells.join('\n');
+      expect(joinedKardex.toLowerCase(), isNot(contains('agroalmacén')));
+      expect(joinedKardex.toLowerCase(), isNot(contains('agroalmacen')));
+      expect(joinedKardex.toLowerCase(), isNot(contains('sin filtros adicionales')));
+
+      // 4. Eliminación de salida por Ayudante recalcula stock y genera notificación con hora exacta al Jefe
+      await db.deleteMovement(
+        exitDay2.movement.id!,
+        actor: ayudante,
+        actorLabel: ayudanteLabel,
+      );
+      expect((await db.getProductById(urea.id!))!.currentStock, 150.0);
+
+      final unreadAudits = await db.getUnreadAuditLogs();
+      expect(unreadAudits.length, 1);
+      expect(unreadAudits.first.isDeletion, isTrue);
+      expect(unreadAudits.first.actionType, 'eliminado');
+      expect(unreadAudits.first.editedByUser, ayudanteLabel);
+      expect(unreadAudits.first.editedAt, isNotEmpty);
+      expect(unreadAudits.first.changesSummary, contains('Eliminó Salida'));
+
+      var dash = await db.getDashboardSummary();
+      expect(dash.unreadAuditCount, 1);
+      expect(
+        dash.totalAlertsForRole(isBoss: true),
+        dash.totalAlertsForRole(isBoss: false) + 1,
+      );
+
+      // Al marcar como vistas por el Jefe, el contador baja a 0
+      await db.markAllAuditLogsSeen();
+      dash = await db.getDashboardSummary();
+      expect(dash.unreadAuditCount, 0);
+      expect(await db.getUnreadAuditLogs(), isEmpty);
+
+      // 5. Respaldo JSON conserva action_type y seen_by_manager de movement_edit_logs
+      final backup = await db.exportBackupJson();
+      final db2 = await createInMemoryDb();
+      addTearDown(db2.close);
+      await db2.importBackupJson(backup);
+      final restoredAudits = await db2.getMovementEditLogs();
+      expect(restoredAudits.length, 1);
+      expect(restoredAudits.first.isDeletion, isTrue);
+      expect(restoredAudits.first.seenByManager, isTrue);
     });
   });
 }

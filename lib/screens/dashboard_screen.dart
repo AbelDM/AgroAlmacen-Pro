@@ -44,6 +44,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<KardexMovement> _recentMovements = [];
   List<KardexMovement> _incompleteEntries = [];
   List<WarehouseDebt> _activeDebts = [];
+  List<MovementEditLog> _unreadAudits = [];
   List<Product> _searchResults = [];
   int _pendingInitialStockCount = 0;
   DriveSyncStatus _driveStatus = const DriveSyncStatus();
@@ -92,6 +93,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final incompleteEntries =
         await DatabaseHelper.instance.getIncompleteSignatureEntries();
     final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
+    final unreadAudits =
+        (AuthService.instance.currentUser?.role.canSetInitialStock ?? false)
+            ? await DatabaseHelper.instance.getUnreadAuditLogs()
+            : <MovementEditLog>[];
     final allProducts = await DatabaseHelper.instance.getProducts();
     final driveStatus = await DriveSyncService.getStatus();
     final pendingInitial = allProducts.where((p) => !p.initialStockSet).length;
@@ -101,6 +106,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _recentMovements = recent;
         _incompleteEntries = incompleteEntries;
         _activeDebts = debts;
+        _unreadAudits = unreadAudits;
         _pendingInitialStockCount = pendingInitial;
         _driveStatus = driveStatus;
         _loading = false;
@@ -179,10 +185,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     widget.onDataChanged();
   }
 
-  Future<void> _openManagerStats() async {
+  Future<void> _openManagerStats({int initialTab = 0}) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const ManagerStatsScreen()),
+      MaterialPageRoute(
+        builder: (_) => ManagerStatsScreen(initialTab: initialTab),
+      ),
     );
     await _load();
     widget.onDataChanged();
@@ -313,6 +321,73 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 12),
           ],
 
+          // Alerta inmediata para Jefe / Super Admin cuando el ayudante editó o eliminó un movimiento
+          if (canSetInitial && _unreadAudits.isNotEmpty) ...[
+            Builder(
+              builder: (_) {
+                final latest = _unreadAudits.first;
+                final verb = latest.isDeletion ? 'eliminó' : 'modificó';
+                final kind =
+                    latest.movementType == 'ingreso' ? 'un ingreso' : 'una salida';
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _openManagerStats(initialTab: 1),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.dangerContainer,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.danger.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.notifications_active_rounded,
+                          color: AppColors.danger,
+                          size: 26,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _unreadAudits.length == 1
+                                    ? 'Aviso de control: 1 cambio sin revisar'
+                                    : 'Aviso de control: ${_unreadAudits.length} cambios sin revisar',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: AppColors.danger,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${latest.editedByUser} $verb $kind de ${latest.productName} (${Formatters.dateTimeDisplay(latest.editedAt)}). Toca para revisar.',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          color: AppColors.danger,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
+
           // Acceso directo de Stock Inicial único y Estadísticas/Control (Jefe de Almacén y Super Admin)
           if (canSetInitial) ...[
             SizedBox(
@@ -342,10 +417,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   backgroundColor: AppColors.infoContainer,
                   foregroundColor: AppColors.info,
                 ),
-                onPressed: _openManagerStats,
-                icon: const Icon(Icons.analytics_outlined, size: 22),
+                onPressed: () => _openManagerStats(),
+                icon: Badge(
+                  isLabelVisible: _unreadAudits.isNotEmpty,
+                  backgroundColor: AppColors.danger,
+                  label: Text('${_unreadAudits.length}'),
+                  child: const Icon(Icons.analytics_outlined, size: 22),
+                ),
                 label: const Text(
-                  'Estadísticas (Semana/Mes) y Control de Ediciones',
+                  'Estadísticas (Semana/Mes) y Control de Cambios',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),

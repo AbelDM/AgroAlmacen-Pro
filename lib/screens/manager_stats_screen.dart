@@ -66,6 +66,9 @@ class _ManagerStatsScreenState extends State<ManagerStatsScreen> {
 
   Future<void> _loadAll() async {
     await Future.wait([_loadStats(), _loadEditLogs()]);
+    if (widget.initialTab == 1) {
+      await _db.markAllAuditLogsSeen();
+    }
   }
 
   Future<void> _loadStats() async {
@@ -96,34 +99,50 @@ class _ManagerStatsScreenState extends State<ManagerStatsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final unreadCount = _editLogs.where((l) => !l.seenByManager).length;
     return DefaultTabController(
       length: 2,
       initialIndex: widget.initialTab.clamp(0, 1),
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Estadísticas y Control'),
-          bottom: const TabBar(
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
-            indicatorColor: Colors.white,
-            tabs: [
-              Tab(
-                icon: Icon(Icons.bar_chart_rounded, size: 20),
-                text: 'Estadísticas',
+      child: Builder(
+        builder: (tabCtx) {
+          final tabCtrl = DefaultTabController.of(tabCtx);
+          tabCtrl.addListener(() {
+            if (!tabCtrl.indexIsChanging && tabCtrl.index == 1) {
+              _db.markAllAuditLogsSeen();
+            }
+          });
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Estadísticas y Control'),
+              bottom: TabBar(
+                labelColor: Colors.white,
+                unselectedLabelColor: Colors.white70,
+                indicatorColor: Colors.white,
+                tabs: [
+                  const Tab(
+                    icon: Icon(Icons.bar_chart_rounded, size: 20),
+                    text: 'Estadísticas',
+                  ),
+                  Tab(
+                    icon: Badge(
+                      isLabelVisible: unreadCount > 0,
+                      backgroundColor: AppColors.danger,
+                      label: Text('$unreadCount'),
+                      child: const Icon(Icons.history_edu_outlined, size: 20),
+                    ),
+                    text: 'Control Cambios',
+                  ),
+                ],
               ),
-              Tab(
-                icon: Icon(Icons.history_edu_outlined, size: 20),
-                text: 'Control Ediciones',
-              ),
-            ],
-          ),
-        ),
-        body: TabBarView(
-          children: [
-            _buildStatsTab(),
-            _buildAuditTab(),
-          ],
-        ),
+            ),
+            body: TabBarView(
+              children: [
+                _buildStatsTab(),
+                _buildAuditTab(),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -646,10 +665,26 @@ class _ManagerStatsScreenState extends State<ManagerStatsScreen> {
 
   Widget _buildEditLogCard(MovementEditLog log) {
     final isEntry = log.movementType == 'ingreso';
-    final badgeColor = isEntry ? AppColors.primary : AppColors.danger;
-    final badgeBg =
-        isEntry ? AppColors.primaryContainer : AppColors.dangerContainer;
+    final isDel = log.isDeletion;
+    final badgeColor =
+        isDel ? AppColors.danger : (isEntry ? AppColors.primary : AppColors.info);
+    final badgeBg = isDel
+        ? AppColors.dangerContainer
+        : (isEntry ? AppColors.primaryContainer : AppColors.infoContainer);
+    final badgeText = isDel
+        ? (isEntry ? 'INGRESO ELIMINADO' : 'SALIDA ELIMINADA')
+        : (isEntry ? 'INGRESO EDITADO' : 'SALIDA EDITADA');
+
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: !log.seenByManager
+              ? badgeColor.withValues(alpha: 0.6)
+              : AppColors.border,
+          width: !log.seenByManager ? 1.5 : 1,
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -667,7 +702,7 @@ class _ManagerStatsScreenState extends State<ManagerStatsScreen> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    isEntry ? 'INGRESO EDITADO' : 'SALIDA EDITADA',
+                    badgeText,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
@@ -675,6 +710,25 @@ class _ManagerStatsScreenState extends State<ManagerStatsScreen> {
                     ),
                   ),
                 ),
+                if (!log.seenByManager) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'NUEVO',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
                 const Spacer(),
                 const Icon(
                   Icons.schedule,
@@ -703,19 +757,19 @@ class _ManagerStatsScreenState extends State<ManagerStatsScreen> {
             const SizedBox(height: 4),
             Row(
               children: [
-                const Icon(
-                  Icons.person_outline,
+                Icon(
+                  isDel ? Icons.delete_outline : Icons.person_outline,
                   size: 14,
-                  color: AppColors.info,
+                  color: isDel ? AppColors.danger : AppColors.info,
                 ),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    'Editado por: ${log.editedByUser}',
-                    style: const TextStyle(
+                    '${isDel ? 'Eliminado por' : 'Editado por'}: ${log.editedByUser}',
+                    style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.info,
+                      color: isDel ? AppColors.danger : AppColors.info,
                     ),
                   ),
                 ),

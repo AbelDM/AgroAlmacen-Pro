@@ -60,8 +60,7 @@ class ReportService {
     final theme = await _loadPdfTheme();
     final doc = pw.Document(
       theme: theme,
-      title: 'Reporte de Movimientos Kardex - AgroAlmacén Pro',
-      author: 'AgroAlmacén Pro',
+      title: 'Reporte de Movimientos Kardex',
     );
 
     final totalInKg = movements
@@ -109,8 +108,8 @@ class ReportService {
         _pdfSafe(entryStr),
         _pdfSafe(exitStr),
         Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit),
-        _pdfSafe(m.cropName),
-        _pdfSafe(m.originDestination),
+        _pdfSafe(m.cropName.trim().isEmpty ? '-' : m.cropName),
+        _pdfSafe(m.originDestination.trim().isEmpty ? '-' : m.originDestination),
       ];
     }).toList();
 
@@ -195,8 +194,8 @@ class ReportService {
         : null;
     final doc = pw.Document(
       theme: theme,
-      title: 'Reporte de Stock Actual - AgroAlmacén Pro',
-      author: cleanAuthor ?? 'AgroAlmacén Pro',
+      title: 'Reporte de Stock Actual',
+      author: cleanAuthor,
     );
 
     final totalStockKg = products
@@ -205,12 +204,6 @@ class ReportService {
     final totalStockL = products
         .where((p) => p.baseUnit == 'L')
         .fold(0.0, (s, p) => s + p.currentStock);
-    final totalDebtKg = products
-        .where((p) => p.baseUnit == 'kg')
-        .fold(0.0, (s, p) => s + p.activeDebtQty);
-    final totalDebtL = products
-        .where((p) => p.baseUnit == 'L')
-        .fold(0.0, (s, p) => s + p.activeDebtQty);
 
     final headers = [
       'Producto',
@@ -218,26 +211,15 @@ class ReportService {
       'Presentación',
       'Stock Físico',
       'Equiv. Unidades',
-      'Deuda Pendiente',
-      'Estado',
     ];
 
     final rows = products.map((prod) {
-      final status = prod.hasDebt
-          ? 'CON DEUDA'
-          : (prod.isLowStock
-              ? 'STOCK BAJO'
-              : (prod.currentStock <= 0 ? 'SIN STOCK' : 'OK'));
       return [
         _pdfSafe(prod.name),
         _pdfSafe(prod.category),
         _pdfSafe(prod.presentationSummary),
         Formatters.qtyWithUnit(prod.currentStock, prod.baseUnit),
         _pdfSafe(prod.stockBreakdownLabel),
-        prod.hasDebt
-            ? Formatters.qtyWithUnit(prod.activeDebtQty, prod.baseUnit)
-            : '-',
-        status,
       ];
     }).toList();
 
@@ -246,7 +228,7 @@ class ReportService {
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(24),
         header: (ctx) => _buildPdfHeader(
-          title: 'REPORTE DE STOCK ACTUAL Y DEUDAS',
+          title: 'REPORTE DE STOCK ACTUAL',
           periodLabel: 'Corte al ${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())}',
           filtersSummary: filtersSummary,
           generatedBy: cleanAuthor,
@@ -287,25 +269,6 @@ class ReportService {
                   'Stock total físico: ${Formatters.qtyWithUnit(totalStockKg, 'kg')}  |  ${Formatters.qtyWithUnit(totalStockL, 'L')}',
                   style: const pw.TextStyle(fontSize: 9),
                 ),
-                pw.Text(
-                  'Total en deuda pendiente: ${Formatters.qtyWithUnit(totalDebtKg, 'kg')}  |  ${Formatters.qtyWithUnit(totalDebtL, 'L')}',
-                  style: pw.TextStyle(
-                    fontSize: 9,
-                    color: (totalDebtKg > 0 || totalDebtL > 0) ? _pdfDanger : PdfColors.black,
-                    fontWeight: pw.FontWeight.bold,
-                  ),
-                ),
-                if (cleanAuthor != null) ...[
-                  pw.SizedBox(height: 4),
-                  pw.Text(
-                    _pdfSafe('Elaborado por: $cleanAuthor'),
-                    style: pw.TextStyle(
-                      fontSize: 9,
-                      fontWeight: pw.FontWeight.bold,
-                      color: _pdfGreen,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -324,8 +287,7 @@ class ReportService {
     final theme = await _loadPdfTheme();
     final doc = pw.Document(
       theme: theme,
-      title: 'Reporte de Deudas y Pendientes - AgroAlmacén Pro',
-      author: 'AgroAlmacén Pro',
+      title: 'Reporte de Entregas Pendientes',
     );
 
     final pendingKg = debts
@@ -344,7 +306,6 @@ class ReportService {
       'Fundo',
       'Faltante Orig.',
       'Pendiente',
-      'Estado',
     ];
 
     final rows = debts.map((d) {
@@ -357,7 +318,6 @@ class ReportService {
         _pdfSafe(d.destinationName),
         Formatters.qtyWithUnit(d.originalQty, d.baseUnit),
         Formatters.qtyWithUnit(d.remainingQty, d.baseUnit),
-        d.statusLabel.toUpperCase(),
       ];
     }).toList();
 
@@ -366,7 +326,7 @@ class ReportService {
         pageFormat: PdfPageFormat.a4.landscape,
         margin: const pw.EdgeInsets.all(24),
         header: (ctx) => _buildPdfHeader(
-          title: 'REPORTE DE DEUDAS / PENDIENTES DE ENTREGA',
+          title: 'REPORTE DE ENTREGAS PENDIENTES',
           periodLabel: periodLabel,
           filtersSummary: filtersSummary,
         ),
@@ -378,7 +338,7 @@ class ReportService {
               padding: const pw.EdgeInsets.symmetric(vertical: 24),
               child: pw.Center(
                 child: pw.Text(
-                  'No hay deudas registradas para los filtros seleccionados.',
+                  'No hay pendientes registrados para los filtros seleccionados.',
                   style: const pw.TextStyle(fontSize: 11),
                 ),
               ),
@@ -436,18 +396,28 @@ class ReportService {
     required String filtersSummary,
     String? generatedBy,
   }) {
+    final cleanFilters = filtersSummary.trim();
+    final showFilters = cleanFilters.isNotEmpty &&
+        cleanFilters.toLowerCase() != 'sin filtros adicionales';
+    final subtitleLine = showFilters
+        ? '$periodLabel  |  $cleanFilters'
+        : periodLabel;
+
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
         pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
           children: [
-            pw.Text(
-              'AGROALMACEN PRO',
-              style: pw.TextStyle(
-                color: _pdfGreen,
-                fontSize: 13,
-                fontWeight: pw.FontWeight.bold,
+            pw.Expanded(
+              child: pw.Text(
+                _pdfSafe(title),
+                style: pw.TextStyle(
+                  color: _pdfGreen,
+                  fontSize: 15,
+                  fontWeight: pw.FontWeight.bold,
+                ),
               ),
             ),
             pw.Text(
@@ -456,13 +426,9 @@ class ReportService {
             ),
           ],
         ),
-        pw.SizedBox(height: 2),
+        pw.SizedBox(height: 3),
         pw.Text(
-          _pdfSafe(title),
-          style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold),
-        ),
-        pw.Text(
-          _pdfSafe('$periodLabel  |  $filtersSummary'),
+          _pdfSafe(subtitleLine),
           style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
         ),
         if (generatedBy != null && generatedBy.trim().isNotEmpty) ...[
@@ -486,7 +452,7 @@ class ReportService {
       alignment: pw.Alignment.centerRight,
       margin: const pw.EdgeInsets.only(top: 8),
       child: pw.Text(
-        'Página ${ctx.pageNumber} de ${ctx.pagesCount} - AgroAlmacén Pro',
+        'Página ${ctx.pageNumber} de ${ctx.pagesCount}',
         style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
       ),
     );
@@ -511,7 +477,7 @@ class ReportService {
       backgroundColorHex: ExcelColor.fromHexString('#1B5E20'),
     );
 
-    sheet.appendRow([TextCellValue('AGROALMACÉN PRO - REPORTE KARDEX ($periodLabel)')]);
+    sheet.appendRow([TextCellValue('REPORTE KARDEX ($periodLabel)')]);
     sheet.appendRow([]);
 
     final headers = [
@@ -525,7 +491,7 @@ class ReportService {
       'Ingreso (Unid.)',
       'Ingreso (Base)',
       'Salida (Base)',
-      'Faltante / Deuda',
+      'Faltante',
       'Saldo',
       'Unidad',
       'Cultivo',
@@ -567,8 +533,10 @@ class ReportService {
         DoubleCellValue(m.shortageQty),
         DoubleCellValue(m.balanceAfter),
         TextCellValue(m.productBaseUnit),
-        TextCellValue(m.cropName),
-        TextCellValue(m.originDestination),
+        TextCellValue(m.cropName.trim().isEmpty ? '-' : m.cropName),
+        TextCellValue(
+          m.originDestination.trim().isEmpty ? '-' : m.originDestination,
+        ),
         TextCellValue(m.createdByUser ?? ''),
         TextCellValue(m.notes ?? ''),
       ]);
@@ -614,7 +582,7 @@ class ReportService {
 
     sheet.appendRow([
       TextCellValue(
-        'AGROALMACÉN PRO - STOCK ACTUAL (${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())})',
+        'REPORTE DE STOCK ACTUAL (${DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now())})',
       ),
     ]);
     sheet.appendRow([
@@ -629,9 +597,7 @@ class ReportService {
       'Unidad Base',
       'Stock Físico',
       'Equiv. Presentaciones',
-      'Deuda Pendiente',
       'Stock Mínimo',
-      'Estado',
     ];
     sheet.appendRow(headers.map((h) => TextCellValue(h)).toList());
     for (int col = 0; col < headers.length; col++) {
@@ -642,23 +608,13 @@ class ReportService {
 
     double sumKg = 0;
     double sumL = 0;
-    double sumDebtKg = 0;
-    double sumDebtL = 0;
 
     for (final prod in products) {
       if (prod.baseUnit == 'kg') {
         sumKg += prod.currentStock;
-        sumDebtKg += prod.activeDebtQty;
       } else {
         sumL += prod.currentStock;
-        sumDebtL += prod.activeDebtQty;
       }
-
-      final estado = prod.hasDebt
-          ? 'CON DEUDA'
-          : (prod.isLowStock
-              ? 'STOCK BAJO'
-              : (prod.currentStock <= 0 ? 'SIN STOCK' : 'OK'));
 
       sheet.appendRow([
         TextCellValue(prod.name),
@@ -668,9 +624,7 @@ class ReportService {
         TextCellValue(prod.baseUnit),
         DoubleCellValue(prod.currentStock),
         TextCellValue(prod.stockBreakdownLabel),
-        DoubleCellValue(prod.activeDebtQty),
         DoubleCellValue(prod.minStock),
-        TextCellValue(estado),
       ]);
     }
 
@@ -682,8 +636,6 @@ class ReportService {
       TextCellValue(''),
       TextCellValue('kg'),
       DoubleCellValue(sumKg),
-      TextCellValue(''),
-      DoubleCellValue(sumDebtKg),
     ]);
     sheet.appendRow([
       TextCellValue('TOTALES (L)'),
@@ -692,8 +644,6 @@ class ReportService {
       TextCellValue(''),
       TextCellValue('L'),
       DoubleCellValue(sumL),
-      TextCellValue(''),
-      DoubleCellValue(sumDebtL),
     ]);
 
     final bytes = excel.save();
@@ -705,7 +655,7 @@ class ReportService {
     required String periodLabel,
   }) {
     final excel = Excel.createExcel();
-    const sheetName = 'Deudas_Pendientes';
+    const sheetName = 'Entregas_Pendientes';
     excel.rename(excel.getDefaultSheet() ?? 'Sheet1', sheetName);
     final sheet = excel[sheetName];
 
@@ -716,7 +666,7 @@ class ReportService {
     );
 
     sheet.appendRow([
-      TextCellValue('AGROALMACÉN PRO - DEUDAS Y PENDIENTES ($periodLabel)'),
+      TextCellValue('REPORTE DE ENTREGAS PENDIENTES ($periodLabel)'),
     ]);
     sheet.appendRow([]);
 
@@ -730,7 +680,6 @@ class ReportService {
       'Faltante Original',
       'Pendiente Actual',
       'Unidad',
-      'Estado',
       'Observaciones',
     ];
     sheet.appendRow(headers.map((h) => TextCellValue(h)).toList());
@@ -757,7 +706,6 @@ class ReportService {
         DoubleCellValue(d.originalQty),
         DoubleCellValue(d.remainingQty),
         TextCellValue(d.baseUnit),
-        TextCellValue(d.statusLabel),
         TextCellValue(d.notes ?? ''),
       ]);
     }

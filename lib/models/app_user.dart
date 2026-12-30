@@ -46,9 +46,12 @@ enum UserRole {
   bool get canSettleDebts =>
       this == UserRole.superAdmin || this == UserRole.warehouseAssistant;
 
-  /// Eliminar movimientos del Kardex (control de integridad).
+  /// Eliminar entradas o salidas del Kardex (con advertencia y notificación al Jefe).
+  /// El Stock Inicial solo puede ser eliminado por Super Admin.
   bool get canDeleteMovements =>
-      this == UserRole.superAdmin || this == UserRole.warehouseManager;
+      this == UserRole.superAdmin ||
+      this == UserRole.warehouseManager ||
+      this == UserRole.warehouseAssistant;
 
   /// Ver y generar reportes PDF y Excel.
   bool get canViewAndExportReports => true;
@@ -92,9 +95,9 @@ enum UserRole {
       case UserRole.superAdmin:
         return 'Acceso total: usuarios de todos los roles, stock inicial, salidas/ingresos, catálogo, deudas, reportes, maestros y Google Drive.';
       case UserRole.warehouseManager:
-        return 'Registra por única vez el stock inicial (por peso total), gestiona el catálogo y maestros, consulta/genera reportes, sincroniza con Google Drive y crea Ayudantes de Almacén.';
+        return 'Registra por única vez el stock inicial, gestiona catálogo y maestros, recibe notificaciones de ediciones/eliminaciones, revisa estadísticas, confirma guías conformes, genera reportes y crea Ayudantes.';
       case UserRole.warehouseAssistant:
-        return 'Registra salidas e ingresos de productos a partir del stock actual, atiende entregas pendientes, genera reportes PDF/Excel y sincroniza sus movimientos y reportes con Google Drive.';
+        return 'Registra, edita o elimina salidas e ingresos (con auditoría para el Jefe), atiende deudas, genera reportes PDF/Excel y sincroniza con Google Drive.';
     }
   }
 }

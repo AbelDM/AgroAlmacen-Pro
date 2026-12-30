@@ -124,27 +124,27 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
             bytes = await ReportService.buildKardexPdf(
               movements: movs,
               periodLabel: periodLabel,
-              filtersSummary: 'Mes actual completo',
+              filtersSummary: '',
             );
-            fileName = 'Kardex_AgroAlmacen_$stamp.pdf';
+            fileName = 'Kardex_$stamp.pdf';
             break;
           case ReportType.stock:
             final prods = await DatabaseHelper.instance.getProducts();
             bytes = await ReportService.buildStockPdf(
               products: prods,
-              filtersSummary: 'Catálogo completo',
+              filtersSummary: '',
               generatedBy: generatedBy,
             );
-            fileName = 'Stock_Actual_AgroAlmacen_$stamp.pdf';
+            fileName = 'Stock_Actual_$stamp.pdf';
             break;
           case ReportType.debts:
             final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
             bytes = await ReportService.buildDebtsPdf(
               debts: debts,
-              periodLabel: 'Deudas activas al ${Formatters.dateDisplay(Formatters.dateIso(now))}',
-              filtersSummary: 'Pendientes activas',
+              periodLabel: 'Pendientes al ${Formatters.dateDisplay(Formatters.dateIso(now))}',
+              filtersSummary: '',
             );
-            fileName = 'Deudas_AgroAlmacen_$stamp.pdf';
+            fileName = 'Entregas_Pendientes_$stamp.pdf';
             break;
         }
       } else {
@@ -161,7 +161,7 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
               movements: movs,
               periodLabel: periodLabel,
             );
-            fileName = 'Kardex_AgroAlmacen_$stamp.xlsx';
+            fileName = 'Kardex_$stamp.xlsx';
             break;
           case ReportType.stock:
             final prods = await DatabaseHelper.instance.getProducts();
@@ -169,15 +169,15 @@ class _DriveSyncScreenState extends State<DriveSyncScreen> {
               products: prods,
               generatedBy: generatedBy,
             );
-            fileName = 'Stock_Actual_AgroAlmacen_$stamp.xlsx';
+            fileName = 'Stock_Actual_$stamp.xlsx';
             break;
           case ReportType.debts:
             final debts = await DatabaseHelper.instance.getDebts(onlyActive: true);
             bytes = ReportService.buildDebtsExcel(
               debts: debts,
-              periodLabel: 'Deudas activas',
+              periodLabel: 'Pendientes activas',
             );
-            fileName = 'Deudas_AgroAlmacen_$stamp.xlsx';
+            fileName = 'Entregas_Pendientes_$stamp.xlsx';
             break;
         }
       }

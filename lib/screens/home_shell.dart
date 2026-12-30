@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/database_helper.dart';
 import '../models/app_user.dart';
+import '../models/master_models.dart';
 import '../services/auth_service.dart';
 import '../services/drive_sync_service.dart';
 import '../services/update_service.dart';
@@ -31,6 +32,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _refreshToken = 0;
   int _activeDebtCount = 0;
   int _incompleteEntriesCount = 0;
+  int _unreadAuditCount = 0;
   int _totalAlertsCount = 0;
 
   static const _titles = [
@@ -68,10 +70,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Future<void> _refreshBadge() async {
     final summary = await DatabaseHelper.instance.getDashboardSummary();
     if (mounted) {
+      final isBoss = _user.role.canSetInitialStock;
       setState(() {
         _activeDebtCount = summary.activeDebtCount;
         _incompleteEntriesCount = summary.incompleteEntrySignaturesCount;
-        _totalAlertsCount = summary.totalAlertsCount;
+        _unreadAuditCount = isBoss ? summary.unreadAuditCount : 0;
+        _totalAlertsCount = summary.totalAlertsForRole(isBoss: isBoss);
       });
     }
   }
@@ -132,6 +136,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _showNotificationsCenter() async {
+    final isBoss = _user.role.canSetInitialStock;
+    final unreadAudits = isBoss
+        ? await DatabaseHelper.instance.getUnreadAuditLogs()
+        : <MovementEditLog>[];
     final incompleteEntries =
         await DatabaseHelper.instance.getIncompleteSignatureEntries();
     final pendingExits = await DatabaseHelper.instance.getMovements(
@@ -143,7 +151,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         await DatabaseHelper.instance.getProducts(onlyLowStock: true);
     if (!mounted) return;
 
-    final hasAny = incompleteEntries.isNotEmpty ||
+    final hasAny = unreadAudits.isNotEmpty ||
+        incompleteEntries.isNotEmpty ||
         pendingExits.isNotEmpty ||
         openDebts.isNotEmpty ||
         lowStock.isNotEmpty;
@@ -185,7 +194,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          '${incompleteEntries.length + pendingExits.length + openDebts.length + lowStock.length} pendiente(s)',
+                          '${unreadAudits.length + incompleteEntries.length + pendingExits.length + openDebts.length + lowStock.length} pendiente(s)',
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -212,7 +221,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'No tienes firmas pendientes, salidas sin despachar ni deudas abiertas.',
+                            'No tienes alertas, firmas pendientes, salidas sin despachar ni deudas abiertas.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: AppColors.textSecondary),
                           ),
@@ -221,6 +230,84 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     ),
                   )
                 else ...[
+                  if (unreadAudits.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Modificaciones / Eliminaciones (${unreadAudits.length})',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.danger,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            await DatabaseHelper.instance.markAllAuditLogsSeen();
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            _triggerGlobalRefresh();
+                          },
+                          child: const Text('Marcar vistas'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    ...unreadAudits.take(8).map((log) {
+                      final isDel = log.isDeletion;
+                      final actionLabel = isDel ? 'ELIMINÓ' : 'MODIFICÓ';
+                      final typeLabel =
+                          log.movementType == 'ingreso' ? 'Ingreso' : 'Salida';
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: (isDel ? AppColors.danger : AppColors.info)
+                                .withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: ListTile(
+                          dense: true,
+                          leading: CircleAvatar(
+                            backgroundColor: isDel
+                                ? AppColors.dangerContainer
+                                : AppColors.infoContainer,
+                            child: Icon(
+                              isDel
+                                  ? Icons.delete_forever_outlined
+                                  : Icons.edit_note_rounded,
+                              color: isDel ? AppColors.danger : AppColors.info,
+                              size: 20,
+                            ),
+                          ),
+                          title: Text(
+                            '$actionLabel $typeLabel • ${log.productName}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                              color: isDel
+                                  ? AppColors.danger
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${log.editedByUser} • ${Formatters.dateTimeDisplay(log.editedAt)}\n${log.changesSummary}',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _openManagerStats(initialTab: 1);
+                          },
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 10),
+                  ],
                   if (incompleteEntries.isNotEmpty) ...[
                     Text(
                       'Firmas / Entregas pendientes en ingresos (${incompleteEntries.length})',
@@ -746,10 +833,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _triggerGlobalRefresh();
   }
 
-  Future<void> _openManagerStats() async {
+  Future<void> _openManagerStats({int initialTab = 0}) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const ManagerStatsScreen()),
+      MaterialPageRoute(
+        builder: (_) => ManagerStatsScreen(initialTab: initialTab),
+      ),
     );
     _triggerGlobalRefresh();
   }
@@ -812,9 +901,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
           if (user.role.canSetInitialStock)
             IconButton(
-              tooltip: 'Estadísticas y Control de Ediciones',
-              icon: const Icon(Icons.analytics_outlined),
-              onPressed: _openManagerStats,
+              tooltip: 'Estadísticas y Control de Cambios',
+              icon: Badge(
+                isLabelVisible: _unreadAuditCount > 0,
+                backgroundColor: AppColors.danger,
+                label: Text('$_unreadAuditCount'),
+                child: const Icon(Icons.analytics_outlined),
+              ),
+              onPressed: () => _openManagerStats(
+                initialTab: _unreadAuditCount > 0 ? 1 : 0,
+              ),
             ),
           IconButton(
             tooltip: 'Notas Generales',

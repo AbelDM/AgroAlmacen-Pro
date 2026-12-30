@@ -31,6 +31,9 @@ class KardexScreen extends StatefulWidget {
 class _KardexScreenState extends State<KardexScreen> {
   final _searchCtrl = TextEditingController();
   String _typeFilter = 'todos'; // 'todos' | 'ingreso' | 'salida'
+  DateTime _selectedDate = DateTime.now();
+  bool _showAllDates = false;
+  List<String> _availableDates = [];
   List<KardexMovement> _movements = [];
   bool _loading = true;
 
@@ -59,14 +62,86 @@ class _KardexScreenState extends State<KardexScreen> {
     super.dispose();
   }
 
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _friendlyDateLabel(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final ddMmYyyy = Formatters.dateDisplay(Formatters.dateIso(d));
+    if (_isSameDay(d, today)) return 'Hoy • $ddMmYyyy';
+    if (_isSameDay(d, yesterday)) return 'Ayer • $ddMmYyyy';
+    return ddMmYyyy;
+  }
+
+  String _friendlyIsoHeader(String iso) {
+    final parsed = DateTime.tryParse(iso);
+    if (parsed == null) return Formatters.dateDisplay(iso);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final ddMmYyyy = Formatters.dateDisplay(iso);
+    if (_isSameDay(parsed, today)) return 'Hoy — $ddMmYyyy';
+    if (_isSameDay(parsed, yesterday)) return 'Ayer — $ddMmYyyy';
+    return ddMmYyyy;
+  }
+
+  String _shortChipLabel(String iso) {
+    final parsed = DateTime.tryParse(iso);
+    if (parsed == null) return Formatters.dateDisplay(iso);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final dd = parsed.day.toString().padLeft(2, '0');
+    final mm = parsed.month.toString().padLeft(2, '0');
+    if (_isSameDay(parsed, today)) return 'Hoy ($dd/$mm)';
+    if (_isSameDay(parsed, yesterday)) return 'Ayer ($dd/$mm)';
+    return '$dd/$mm/${parsed.year.toString().substring(2)}';
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+      helpText: 'Seleccionar fecha del Kardex',
+    );
+    if (picked != null) {
+      setState(() {
+        _selectedDate = picked;
+        _showAllDates = false;
+      });
+      await _load();
+    }
+  }
+
+  void _shiftDay(int delta) {
+    setState(() {
+      _selectedDate = _selectedDate.add(Duration(days: delta));
+      _showAllDates = false;
+    });
+    _load();
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
+    final typeArg = _typeFilter == 'todos' ? null : _typeFilter;
+    final hasSearch = _searchCtrl.text.trim().isNotEmpty;
+    final dateIso = Formatters.dateIso(_selectedDate);
+    final dates = await DatabaseHelper.instance.getDistinctMovementDates(
+      movementType: typeArg,
+    );
     final list = await DatabaseHelper.instance.getMovements(
-      movementType: _typeFilter == 'todos' ? null : _typeFilter,
+      movementType: typeArg,
+      startDate: (_showAllDates || hasSearch) ? null : dateIso,
+      endDate: (_showAllDates || hasSearch) ? null : dateIso,
       searchQuery: _searchCtrl.text,
     );
     if (mounted) {
       setState(() {
+        _availableDates = dates;
         _movements = list;
         _loading = false;
       });
@@ -106,23 +181,42 @@ class _KardexScreenState extends State<KardexScreen> {
 
   Future<void> _confirmDelete(KardexMovement mov) async {
     final voucherLabel = mov.hasVoucherNumber ? ' (Guía ${mov.voucherNumber})' : '';
+    final qtyText = mov.isEntry
+        ? '+${Formatters.qtyWithUnit(mov.entryBaseQty, mov.productBaseUnit)}'
+        : '-${Formatters.qtyWithUnit(mov.exitBaseQty, mov.productBaseUnit)}';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Eliminar movimiento'),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: AppColors.danger, size: 26),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Advertencia: Eliminar registro',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
         content: Text(
-          '¿Eliminar el movimiento de ${mov.productName}$voucherLabel?\n\n'
-          'El saldo del producto se recalculará automáticamente.',
+          '¿Estás seguro de eliminar este registro de ${mov.typeLabel}?\n\n'
+          '• Producto: ${mov.productName} ($qtyText)$voucherLabel\n'
+          '• Fecha: ${Formatters.dateDisplay(mov.date)}\n\n'
+          '⚠ Advertencia: esta acción recalculará automáticamente el saldo del stock y '
+          'quedará registrada con tu usuario y la hora exacta para notificación del Jefe de Almacén.',
+          style: const TextStyle(fontSize: 13.5, height: 1.38),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancelar'),
           ),
-          ElevatedButton(
+          ElevatedButton.icon(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Eliminar'),
+            icon: const Icon(Icons.delete_forever_outlined, size: 18),
+            label: const Text('Sí, eliminar'),
           ),
         ],
       ),
@@ -132,9 +226,20 @@ class _KardexScreenState extends State<KardexScreen> {
         await DatabaseHelper.instance.deleteMovement(
           mov.id!,
           actor: AuthService.instance.currentUser,
+          actorLabel: _actorLabel,
         );
         await _load();
         widget.onDataChanged();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: AppColors.danger,
+              content: Text(
+                'Movimiento eliminado. Saldo recalculado y cambio registrado para el Jefe.',
+              ),
+            ),
+          );
+        }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -374,8 +479,10 @@ class _KardexScreenState extends State<KardexScreen> {
                 'Saldo posterior:',
                 Formatters.qtyWithUnit(m.balanceAfter, m.productBaseUnit),
               ),
-              _detailRow('Cultivo:', m.cropName),
-              _detailRow('Origen / Destino:', m.originDestination),
+              if (m.cropName.trim().isNotEmpty)
+                _detailRow('Cultivo:', m.cropName),
+              if (m.originDestination.trim().isNotEmpty)
+                _detailRow('Origen / Destino:', m.originDestination),
               if (m.createdByUser != null && m.createdByUser!.isNotEmpty)
                 _detailRow('Registrado por:', m.createdByUser!),
               if (m.wasEdited)
@@ -457,7 +564,7 @@ class _KardexScreenState extends State<KardexScreen> {
                 ),
               ],
 
-              // Acciones operativas rápidas sobre editar/guía/factura/firmas/despacho
+              // Acciones operativas rápidas sobre editar/eliminar/guía/factura/firmas/despacho
               if (!m.isInitialStock && m.id != null) ...[
                 const SizedBox(height: 14),
                 Wrap(
@@ -472,6 +579,19 @@ class _KardexScreenState extends State<KardexScreen> {
                         },
                         icon: const Icon(Icons.edit_outlined, size: 18),
                         label: const Text('Editar'),
+                      ),
+                    if (canDelete)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                          side: const BorderSide(color: AppColors.danger),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _confirmDelete(m);
+                        },
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: const Text('Eliminar'),
                       ),
                     if (m.wasEdited &&
                         ((user?.role.isWarehouseManager ?? false) ||
@@ -834,17 +954,163 @@ class _KardexScreenState extends State<KardexScreen> {
           ),
         ),
         const SizedBox(height: 8),
+        // Selector diario de fecha (por defecto solo hoy) + DatePicker + "Todas"
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              IconButton.outlined(
+                tooltip: 'Día anterior',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.chevron_left_rounded, size: 20),
+                onPressed: () => _shiftDay(-1),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: _pickDate,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: !_showAllDates
+                          ? AppColors.primaryContainer
+                          : AppColors.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: !_showAllDates
+                            ? AppColors.primary
+                            : AppColors.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.calendar_today_rounded,
+                          size: 16,
+                          color: !_showAllDates
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _showAllDates
+                                ? 'Todas las fechas'
+                                : _friendlyDateLabel(_selectedDate),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: !_showAllDates
+                                  ? AppColors.primary
+                                  : AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton.outlined(
+                tooltip: 'Día siguiente',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.chevron_right_rounded, size: 20),
+                onPressed: () => _shiftDay(1),
+              ),
+              const SizedBox(width: 6),
+              FilterChip(
+                label: const Text('Todas', style: TextStyle(fontSize: 12)),
+                selected: _showAllDates,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) {
+                  setState(() => _showAllDates = v);
+                  _load();
+                },
+              ),
+            ],
+          ),
+        ),
+        if (_availableDates.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 34,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: _availableDates.take(15).length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final iso = _availableDates[idx];
+                final isSelected =
+                    !_showAllDates && Formatters.dateIso(_selectedDate) == iso;
+                return ChoiceChip(
+                  label: Text(
+                    _shortChipLabel(iso),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  selected: isSelected,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) {
+                    final parsed = DateTime.tryParse(iso);
+                    if (parsed != null) {
+                      setState(() {
+                        _selectedDate = parsed;
+                        _showAllDates = false;
+                      });
+                      _load();
+                    }
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : _movements.isEmpty
-                  ? const Center(
+                  ? Center(
                       child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Text(
-                          'No hay movimientos registrados todavía.\nUse "- SALIDA" o "+ Ingreso" para comenzar.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.textSecondary),
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.event_busy_outlined,
+                              size: 46,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              !_showAllDates && _searchCtrl.text.trim().isEmpty
+                                  ? 'No hay movimientos registrados el ${Formatters.dateDisplay(Formatters.dateIso(_selectedDate))}.\nPuedes elegir otra fecha arriba o ver todos los días.'
+                                  : 'No hay movimientos registrados todavía.\nUse "- SALIDA" o "+ Ingreso" para comenzar.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            if (!_showAllDates &&
+                                _searchCtrl.text.trim().isEmpty &&
+                                _availableDates.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  setState(() => _showAllDates = true);
+                                  _load();
+                                },
+                                icon: const Icon(Icons.date_range_rounded,
+                                    size: 18),
+                                label: const Text('Ver todas las fechas'),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     )
@@ -856,6 +1122,9 @@ class _KardexScreenState extends State<KardexScreen> {
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
                         itemBuilder: (_, i) {
                           final m = _movements[i];
+                          final showDateHeader = (_showAllDates ||
+                                  _searchCtrl.text.trim().isNotEmpty) &&
+                              (i == 0 || _movements[i - 1].date != m.date);
                           final accent = m.isInitialStock
                               ? AppColors.info
                               : (m.isEntry ? AppColors.primary : AppColors.danger);
@@ -870,8 +1139,14 @@ class _KardexScreenState extends State<KardexScreen> {
                                           File(m.invoicePhotoPath!).existsSync()
                                       ? 1
                                       : 0);
+                          final subtitleParts = <String>[
+                            if (m.partnerName.trim().isNotEmpty) m.partnerName,
+                            if (m.cropName.trim().isNotEmpty) m.cropName,
+                            if (m.originDestination.trim().isNotEmpty)
+                              m.originDestination,
+                          ];
 
-                          return Card(
+                          final card = Card(
                             child: InkWell(
                               borderRadius: BorderRadius.circular(16),
                               onTap: () => _showDetails(m),
@@ -949,14 +1224,16 @@ class _KardexScreenState extends State<KardexScreen> {
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      '${m.partnerName} • ${m.cropName} • ${m.originDestination}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.textSecondary,
+                                    if (subtitleParts.isNotEmpty) ...[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        subtitleParts.join(' • '),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.textSecondary,
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                     if (!m.isInitialStock) ...[
                                       const SizedBox(height: 6),
                                       Wrap(
@@ -1076,6 +1353,53 @@ class _KardexScreenState extends State<KardexScreen> {
                                 ),
                               ),
                             ),
+                          );
+
+                          if (!showDateHeader) return card;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: i == 0 ? 2 : 10,
+                                  bottom: 6,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primaryContainer,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: AppColors.primary
+                                          .withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.calendar_month_rounded,
+                                        size: 14,
+                                        color: AppColors.primary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        _friendlyIsoHeader(m.date),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AppColors.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              card,
+                            ],
                           );
                         },
                       ),

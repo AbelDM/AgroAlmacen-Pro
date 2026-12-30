@@ -123,6 +123,7 @@ class DashboardSummary {
   final int pendingDispatchCount;
   final int incompleteEntrySignaturesCount;
   final int totalMissingEntrySteps;
+  final int unreadAuditCount;
 
   const DashboardSummary({
     required this.totalProducts,
@@ -136,6 +137,7 @@ class DashboardSummary {
     this.pendingDispatchCount = 0,
     this.incompleteEntrySignaturesCount = 0,
     this.totalMissingEntrySteps = 0,
+    this.unreadAuditCount = 0,
   });
 
   int get totalAlertsCount =>
@@ -143,6 +145,9 @@ class DashboardSummary {
       activeDebtCount +
       pendingDispatchCount +
       lowStockCount;
+
+  int totalAlertsForRole({required bool isBoss}) =>
+      totalAlertsCount + (isBoss ? unreadAuditCount : 0);
 }
 
 class ReportFilters {
@@ -232,17 +237,19 @@ class WarehouseNote {
       );
 }
 
-/// Registro histórico de cada edición realizada sobre un ingreso o salida
-/// para control y auditoría del Jefe de Almacén.
+/// Registro histórico de cada edición o eliminación realizada sobre un ingreso
+/// o salida para notificación y control del Jefe de Almacén.
 class MovementEditLog {
   final int? id;
   final int movementId;
   final int productId;
   final String productName;
   final String movementType; // 'ingreso' | 'salida'
+  final String actionType; // 'editado' | 'eliminado'
   final String editedByUser;
   final String editedAt;
   final String changesSummary;
+  final bool seenByManager;
 
   const MovementEditLog({
     this.id,
@@ -250,10 +257,14 @@ class MovementEditLog {
     required this.productId,
     required this.productName,
     required this.movementType,
+    this.actionType = 'editado',
     required this.editedByUser,
     required this.editedAt,
     required this.changesSummary,
+    this.seenByManager = false,
   });
+
+  bool get isDeletion => actionType == 'eliminado';
 
   Map<String, Object?> toMap() => {
         if (id != null) 'id': id,
@@ -261,9 +272,11 @@ class MovementEditLog {
         'product_id': productId,
         'product_name': productName,
         'movement_type': movementType,
+        'action_type': actionType,
         'edited_by_user': editedByUser,
         'edited_at': editedAt,
         'changes_summary': changesSummary,
+        'seen_by_manager': seenByManager ? 1 : 0,
       };
 
   factory MovementEditLog.fromMap(Map<String, Object?> map) => MovementEditLog(
@@ -272,9 +285,11 @@ class MovementEditLog {
         productId: (map['product_id'] as num).toInt(),
         productName: (map['product_name'] as String?) ?? '',
         movementType: (map['movement_type'] as String?) ?? 'salida',
+        actionType: (map['action_type'] as String?) ?? 'editado',
         editedByUser: (map['edited_by_user'] as String?) ?? 'Usuario',
         editedAt: map['edited_at'] as String,
         changesSummary: (map['changes_summary'] as String?) ?? '',
+        seenByManager: ((map['seen_by_manager'] as num?)?.toInt() ?? 0) == 1,
       );
 }
 
